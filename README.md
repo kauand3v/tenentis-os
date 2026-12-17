@@ -308,6 +308,10 @@ pnpm test              # typecheck + unit tests + tenant security gate (real Pos
 
 Full instructions: `docs/guides/development/setup.md`.
 
+**Fastest way to see the isolation guarantees:** `pnpm demo:isolation` creates a
+disposable database, runs synthetic cross-tenant attacks through the real API
+and roles, and prints PASS/FAIL evidence per property. See `docs/quickstart.md`.
+
 ## Roadmap
 
 The roadmap prioritizes a small, testable multi-tenant core before adding additional services.

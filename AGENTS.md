@@ -33,6 +33,7 @@ or copy code from InstallPass or any other repository.
 | Example module "contacts" | `src/modules/contacts/`, migration 0003 | Reference only, tested |
 | Request boundary + node:http API | `src/http/` | Implemented, tested |
 | Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
+| Isolation evidence demo (`pnpm demo:isolation`) | `src/demo/isolation-evidence.ts`, `src/cli/demo-isolation.ts` | Demo only, tested |
 | OIDC adapter | — | Not implemented |
 | Workers, brokers, AI platform, frontends, Kubernetes, Terraform | empty files only | Not implemented |
 
