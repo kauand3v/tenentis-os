@@ -1,421 +1,216 @@
-<div align="center">
-  <h1>🤖 Tenentis OS – Guia do Agente / Agent Guide</h1>
-  <p><strong>Documentação essencial para agentes de IA e desenvolvedores</strong></p>
-  <p>
-    <a href="#-português">🇧🇷 Português</a> •
-    <a href="#-english">🇬🇧 English</a>
-  </p>
-</div>
+# Tenentis OS: Agent and Developer Guide
 
----
+> Read this before changing anything. It describes the code that actually
+> exists and the security rules that every change must follow.
+> Uma versão resumida em português das regras de segurança está no fim do arquivo.
 
-## 🇧🇷 Português
+## 1. What Tenentis OS is
 
-### 1. Visão Geral do Projeto
+Tenentis OS is a **reusable multi-tenant application foundation**: tenant
+isolation, identity and membership boundaries, PostgreSQL Row-Level Security,
+controlled JSONB extension fields, audit, and a module contract that products
+build on. It is **not** a CRM, billing product or SaaS application, and it must
+not grow business logic of its own beyond small reference modules.
 
-**Tenentis OS** é um motor SaaS multi‑tenant completo, ainda em estágio de scaffold. Atualmente, o repositório contém apenas a estrutura de diretórios e um `README.md`. Nenhum código fonte real foi implementado – todos os arquivos são stubs vazios. Cabe ao agente compreender a arquitetura pretendida e começar a implementar os componentes, respeitando as decisões de design já documentadas.
+It is independent of every other K3V Labs project. Do not import, depend on,
+or copy code from InstallPass or any other repository.
 
-### 2. Arquitetura Planejada
+## 2. What exists today (source of truth)
 
-A arquitetura é distribuída em quatro grandes domínios:
+| Area | Location | Status |
+|---|---|---|
+| Role bootstrap (privileged, one-time) | `db/bootstrap/001_roles_and_database.sql`, `src/db/bootstrap.ts` | Implemented, tested |
+| SQL migrations + runner | `db/migrations/*.sql`, `src/db/migrate.ts` | Implemented, tested |
+| Transaction-local tenant context | `src/db/tenant-transaction.ts` | Implemented, tested |
+| Parameterized SQL builder | `src/db/sql.ts` | Implemented, tested |
+| Trusted principal interface | `src/identity/principal.ts` | Implemented, tested |
+| Membership authorization (authz role) | `src/identity/authorizer.ts` | Implemented, tested |
+| Roles and permissions | `src/identity/roles.ts` | Implemented, tested |
+| Tenant provisioning (admin role, audited) | `src/tenancy/provisioning.ts` | Implemented, tested |
+| Audit events (append-only) | `src/audit/audit.ts`, migration 0001 | Implemented, tested |
+| JSONB extension fields | `src/extensions/`, migration 0002 | Implemented (minimal), tested |
+| Module contract | `src/modules/contract.ts` | Implemented, tested |
+| Example module "contacts" | `src/modules/contacts/`, migration 0003 | Reference only, tested |
+| Request boundary + node:http API | `src/http/` | Implemented, tested |
+| Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
+| OIDC adapter | — | Not implemented |
+| Workers, brokers, AI platform, frontends, Kubernetes, Terraform | empty files only | Not implemented |
 
-#### a) Backend (Node.js + TypeScript)
-- **API Gateway**: ponto de entrada único, autenticação JWT, rate limiting.
-- **Schema Engine**: entidades customizáveis por tenant, validadas via JSON Schema.
-- **Segurança**: RLS (Row Level Security) no PostgreSQL, políticas ABAC.
-- **Comunicação assíncrona**: publicação de eventos no RabbitMQ/Kafka para workers.
+The ~200 empty files from the original scaffold are listed in
+`docs/repository-inventory.md`. They are placeholders, not specifications. Do
+not "fill them in" to make the repository look complete; implement a component
+only when there is a concrete need, tests, and a design note.
 
-#### b) Workers (Java 21 + Spring Boot)
-Processamento pesado em background com Virtual Threads (Project Loom):
-- **audit-worker**: consome `tenant-events` e persiste logs de auditoria.
-- **notification-worker**: consome `notification-events` e envia e‑mails.
-- **report-worker**: consome `report-events`, gera CSVs com dados de tenants.
-- **llm-worker**: consome `llm-events`, sugere schemas JSON via OpenAI e executa RAG.
+Stack (see `docs/adr/004-runtime-stack.md`): Node.js >= 22.18 running
+TypeScript directly (type stripping), pnpm, PostgreSQL 16, `pg`, Vitest. No web
+framework. Keep dependencies minimal and justify each new one.
 
-#### c) Plataforma de IA (Python)
-Serviços independentes, containerizados:
-- **rag-engine**: motor de Retrieval‑Augmented Generation com Qdrant.
-- **embeddings**: geração de embeddings (OpenAI, SentenceTransformers, etc.).
-- **model-hub**: catálogo e versionamento de modelos fine‑tunados.
+## 3. Mandatory security rules
 
-#### d) Frontends (Next.js 14 + Turborepo)
-- **admin-portal**: gestão de tenants, usuários, configurações globais.
-- **tenant-portal**: interface white‑label para cada tenant.
-- **shared-ui**: biblioteca de componentes reutilizáveis (shadcn/ui + Tailwind).
+These rules are not style preferences. A change that breaks one is a security
+bug, whatever the tests say.
 
-Toda a comunicação entre serviços é assíncrona (via broker) e o isolamento de dados é garantido pelo PostgreSQL RLS, acionado por `SET app.current_tenant_id` a cada requisição.
+1. **Tenant identity never comes from the client.** Headers (`X-Tenant-Id`,
+   `X-Organization-Id`, ...), body fields, cookies and query parameters are at
+   most a *selector*. The only way to obtain a tenant context is
+   `MembershipAuthorizer.authorize(principal, requestedTenantId)`, which checks
+   an active membership of the verified subject in an active tenant.
+2. **Identity comes from a verified principal.** Only an authentication adapter
+   implementing `PrincipalVerifier` creates a `TrustedPrincipal`, after
+   verifying credentials. The core never parses tokens itself.
+3. **Tenant context is transaction-local.** Use `withTenantTransaction`. It
+   runs `BEGIN`, then `set_config('tenentis.tenant_id', $1, true)` (the `true`
+   makes it local to the transaction), then your work, then `COMMIT` or
+   `ROLLBACK`. Never use `SET`/`SET SESSION` for tenant state, never keep a
+   checked-out connection across requests, never set context outside a
+   transaction.
+4. **Always parameterize SQL.** Use the `sql` tagged template (every
+   interpolation becomes `$n`) or `client.query(text, values)` with constant
+   text. Never build SQL by concatenating or interpolating runtime strings.
+   Identifiers that vary must come from a fixed allow-list in code.
+5. **Fail closed.** Missing context returns no rows and rejects writes;
+   malformed context raises; unknown tenants, inactive memberships, suspended
+   tenants and disabled subjects are rejected with a uniform 403.
+6. **Keep the role boundaries.**
+   - `tenentis_app`: runtime only; not superuser, not owner, no `BYPASSRLS`.
+   - `tenentis_authz`: SELECT-only on tenants/subjects/memberships.
+   - `tenentis_admin`: provisioning only; no access to module data.
+   - `tenentis_migrator`: owns the schema; used only by `pnpm db:migrate`.
+   - A superuser is used only by `pnpm db:bootstrap` and test setup.
+   Never give an application process the migrator, admin or superuser URL.
+7. **Every tenant-scoped table** has `tenant_id uuid NOT NULL DEFAULT
+   tenentis.current_tenant_id()`, a composite primary key `(tenant_id, id)`,
+   composite foreign keys `(tenant_id, parent_id)` to tenant-scoped parents,
+   and `SELECT tenentis.apply_tenant_isolation('<table>')` (ENABLE + FORCE RLS +
+   policy). FK checks bypass RLS, so single-column FKs to tenant rows are a
+   cross-tenant leak.
+8. **Modules get a `TenantScope`, nothing else.** No pools, no raw clients, no
+   tenant parameters in module functions.
+9. **Extension fields are validated.** Writes go through
+   `validateCustomFields`; filters through `customFieldContainment`. Never
+   accept arbitrary JSON paths, operators or nested documents from clients.
+10. **Audit in the same transaction** as the change (`recordAuditEvent`).
+    Never update or delete audit rows.
+11. **No secrets in the repository.** Configuration comes from environment
+    variables; `.env` is git-ignored; `.env.example` holds placeholders only.
 
-### 3. Estrutura de Diretórios Expandida
+### Secure patterns (copy these)
 
+Request handling, transport-neutral:
+
+```ts
+import { TenantBoundary } from './src/http/boundary.ts';
+
+const boundary = new TenantBoundary({ verifier, authorizer, appPool });
+
+// requestedTenantId comes from the route, e.g. /v1/tenants/:tenantId/...
+// It is only a selector: authorize() decides whether the caller may use it.
+const result = await boundary.run(
+  { headers: req.headers, requestedTenantId: params.tenantId },
+  contactsModule.permissions.read,
+  (scope) => listContacts(scope),
+);
 ```
-tenentis-os/
-├── src/                              # Backend TypeScript
-│   ├── api/
-│   │   ├── controllers/              # Lógica das rotas
-│   │   ├── middlewares/              # auth, tenant, release-client, error handler
-│   │   └── routes/                   # Definição de endpoints
-│   ├── services/                     # Casos de uso
-│   ├── repositories/                 # Acesso a dados (com RLS)
-│   ├── db/
-│   │   ├── connection.ts             # Pool de conexões com PostgreSQL
-│   │   ├── migrations/               # Scripts de migração (node-pg-migrate)
-│   │   └── seeds/                    # Dados iniciais
-│   ├── schema/                       # Schema Engine (validação, versionamento)
-│   ├── security/                     # JWT, bcrypt, RBAC/ABAC
-│   ├── events/                       # Publicação de eventos (RabbitMQ/Kafka)
-│   └── utils/                        # Helpers, logger, constantes
-│
-├── workers/                          # Workers Java 21 + Spring Boot
-│   ├── audit-worker/
-│   │   ├── pom.xml
-│   │   ├── Dockerfile
-│   │   └── src/main/java/com/tenentis/audit/
-│   ├── notification-worker/
-│   ├── report-worker/
-│   └── llm-worker/
-│       ├── agents/                   # SchemaSuggester (OpenAI)
-│       └── rag/                      # TenantRagEngine (Qdrant)
-│
-├── frontend/                         # Monorepo Turborepo
-│   ├── admin-portal/                 # Next.js 14
-│   ├── tenant-portal/
-│   └── shared-ui/                    # Componentes compartilhados
-│
-├── ai-platform/                      # Serviços Python
-│   ├── rag-engine/
-│   ├── embeddings/
-│   └── model-hub/
-│
-├── shared/                           # Tipos, constantes, API client
-│   ├── types/                        # Interfaces TypeScript compartilhadas
-│   ├── constants/
-│   └── utils/
-│
-├── tests/                            # Testes automatizados
-│   ├── unit/
-│   ├── integration/
-│   ├── e2e/                          # Playwright
-│   └── performance/                  # k6
-│
-├── infrastructure/                   # IaC & CI/CD
-│   ├── docker/                       # Docker Compose, Dockerfiles
-│   ├── kubernetes/                   # Manifests K8s
-│   ├── terraform/                    # Provisionamento cloud
-│   ├── monitoring/                   # Prometheus, Grafana, alertas
-│   └── ci-cd/                        # GitHub Actions, GitLab CI
-│
-└── docs/                             # Documentação adicional
-    ├── agents.md                     # Este arquivo
-    ├── architecture.md
-    └── rls-guide.md
+
+What `withTenantTransaction` does internally (do not re-implement it):
+
+```ts
+const client = await pool.connect();
+try {
+  await client.query('BEGIN');
+  await client.query(
+    "SELECT set_config('tenentis.tenant_id', $1, true), set_config('tenentis.subject_id', $2, true)",
+    [ctx.tenantId, ctx.subjectId],          // ctx issued by MembershipAuthorizer only
+  );
+  const result = await work(scope);
+  await client.query('COMMIT');
+  return result;
+} catch (error) {
+  await client.query('ROLLBACK');           // connection destroyed if this fails
+  throw error;
+} finally {
+  client.release();
+}
 ```
 
-### 4. Estado Atual do Repositório
+Module data access:
 
-- **Commit inicial**: apenas scaffold de diretórios e `README.md`.
-- **Arquivos de configuração vazios**: `package.json`, `tsconfig.json`, `turbo.json`, `pnpm-workspace.yaml`, etc.
-- **Nenhum código** existe em qualquer arquivo fonte.
+```ts
+export async function findByEmail(scope: TenantScope, email: string) {
+  requirePermission(scope, contactsModule.permissions.read);
+  return scope.db.query(sql`
+    SELECT id, display_name FROM tenentis.contacts WHERE email = ${email}`);
+  // no tenant_id filter needed for safety: RLS binds rows to the transaction's tenant
+}
+```
 
-### 5. O que um Agente Deve Fazer
+A background worker follows the same rules: the job payload may name a tenant,
+but the worker must re-authorize (or use an explicitly audited system identity
+with its own membership) and run the work through `withTenantTransaction`.
 
-#### a) Configuração Inicial do Ambiente
-1. Criar `package.json` raiz (ou por workspace) com scripts de `dev`, `build`, `test`, `lint`.
-2. Configurar `tsconfig.json` com paths para os módulos.
-3. Se usar pnpm workspaces, criar `pnpm-workspace.yaml`.
-4. Configurar Turborepo (`turbo.json`) para orquestrar builds e testes.
-5. Criar `docker-compose.yml` para subir PostgreSQL, RabbitMQ, Redis, Qdrant.
-6. Definir `Dockerfile` para cada serviço (já existem stubs vazios).
+### Anti-patterns (never do this)
 
-#### b) Implementação Gradual
-- Começar pelo backend: conexão com banco, middleware de tenant, autenticação.
-- Depois workers: criar classes Java com listeners RabbitMQ e lógica de negócio.
-- Frontends: inicializar projetos Next.js com Tailwind e shadcn/ui.
-- IA: criar serviços Python com FastAPI, integração Qdrant.
-- Testes: estruturar suites com Jest, Playwright, k6.
-- Infraestrutura: escrever manifests Kubernetes, Terraform, CI/CD.
+| Never | Why |
+|---|---|
+| `req.headers['x-tenant-id']` as the tenant | Client-controlled; anyone can switch tenants |
+| `SET app.current_tenant_id = ...` / `SET tenentis.tenant_id` | Session scope survives `COMMIT` and leaks to the next pooled request |
+| `"... WHERE id = '" + id + "'"` / template strings into SQL | SQL injection |
+| Holding `req.dbClient` across middleware | Leaks connections and context on error paths |
+| Running the app with the migrator/owner/superuser URL | Owners and superusers bypass or can disable RLS |
+| `GRANT ... TO PUBLIC`, `BYPASSRLS`, `SECURITY DEFINER` without review | Silently widens access |
 
-#### c) Padrões de Código Obrigatórios
-- **Isolamento de tenant**: todo acesso a dados deve ser precedido por `SET app.current_tenant_id`.
-- **Virtual Threads**: workers Java devem usar `spring.threads.virtual.enabled: true`.
-- **Multi‑estágio no Docker**: builds com `maven:3.9-eclipse-temurin-21` e runtime com `eclipse-temurin:21-jre-alpine`.
-- **Idempotência nos workers**: mensagens podem ser reprocessadas; implementar idempotência.
-- **Logs estruturados**: JSON ou formato padrão com nível, tenant, traceId.
-- **Testes**: seguir pirâmide de testes (muitos unitários, alguns de integração, poucos e2e).
+## 4. Working in this repository
 
-### 6. Configuração de Desenvolvimento (Passo a Passo)
-
-#### Pré‑requisitos
-- Docker & Docker Compose
-- Node.js 20+
-- pnpm
-- JDK 21 (opcional, pode usar contêiner)
-- Python 3.11 (opcional, idem)
-
-#### Inicializando o Projeto
 ```bash
-# 1. Clonar repositório
-git clone <repo-url>
-cd tenentis-os
-
-# 2. Iniciar infraestrutura
-docker-compose up -d
-
-# 3. Instalar dependências do backend
-cd src
-pnpm init                    # se package.json não existir
-pnpm add express typescript ...
+cp .env.example .env              # then edit every value
+docker compose up -d postgres     # local PostgreSQL 16 (or use your own)
 pnpm install
-cd ..
-
-# 4. Rodar migrações (assim que implementadas)
-pnpm run migrate
-
-# 5. Iniciar API em modo dev
-pnpm run dev
-
-# 6. Build e execução dos workers (via Docker)
-cd workers/audit-worker
-docker build -t audit-worker .
-docker run --rm audit-worker
+set -a; . ./.env; set +a
+pnpm db:bootstrap                 # privileged, once per database
+pnpm db:migrate                   # as tenentis_migrator
+pnpm test                         # typecheck + unit + tenant security gate
 ```
 
-### 7. Exemplos de Implementação Essenciais
+`pnpm test:tenant` is the **required security gate**. It runs against real
+PostgreSQL (never SQLite or mocks) using a fresh, throwaway database. Any change
+to SQL, roles, policies, the tenant transaction, authorization, the HTTP
+boundary or a module table must keep it green and add a test for the new
+behavior. CI runs it on every pull request (`.github/workflows/tenant-security.yml`).
 
-#### Middleware de Tenant (TypeScript)
-```typescript
-// src/api/middlewares/tenant.middleware.ts
-import { Request, Response, NextFunction } from 'express';
-import { pool } from '../../db/connection';
+Adding a module: see `docs/architecture/modules.md`. In short: a migration
+following rule 7, a `defineModule(...)` declaration, operations taking a
+`TenantScope`, and integration tests proving cross-tenant isolation for the new
+tables.
 
-export async function tenantContext(req: Request, res: Response, next: NextFunction) {
-  const tenantId = req.headers['x-tenant-id'] as string;
-  if (!tenantId) return res.status(400).json({ error: 'Tenant ID obrigatório' });
-  
-  const client = await pool.connect();
-  try {
-    await client.query('SET app.current_tenant_id = $1', [tenantId]);
-    // Armazena client para release posterior (ver release-client middleware)
-    (req as any).dbClient = client;
-    next();
-  } catch (err) {
-    client.release();
-    next(err);
-  }
-}
-```
+Changing the schema: add a new `db/migrations/NNNN_description.sql`. Never edit
+an applied migration; the runner refuses changed checksums.
 
-#### Worker Java (Audit Processor simplificado)
-```java
-@RabbitListener(queues = "${app.queue}")
-public void process(Map<String, Object> event) {
-    String tenantId = (String) event.get("tenantId");
-    jdbcTemplate.execute("SET app.current_tenant_id = '" + tenantId + "'");
-    jdbcTemplate.update("INSERT INTO audit_logs (...) VALUES (...)", ...);
-}
-```
+## 5. Contribution policy
 
-### 8. Políticas de Contribuição
-- Código deve ser escrito em inglês (nomes de variáveis, comentários podem ser em português).
-- Commits seguem Conventional Commits (`feat:`, `fix:`, `docs:`, etc.).
-- Pull Requests exigem revisão e passagem nos testes automatizados.
-- Toda nova funcionalidade deve incluir testes unitários e, quando aplicável, de integração.
+- Code, identifiers and comments in English.
+- Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`...).
+- Small, single-concern changes with tests and the commands used to verify them.
+- Label status honestly: Implemented / Tested locally / Tested in CI /
+  Requires deployment configuration / Not implemented. Passing tests do not
+  mean production-ready.
+- No real customer data, production credentials or unredacted logs, ever.
 
 ---
 
-## 🇬🇧 English
+## Regras de segurança (resumo em português)
 
-### 1. Project Overview
-
-**Tenentis OS** is a complete multi‑tenant SaaS engine, currently in scaffold stage. The repository contains only the directory skeleton and a `README.md`. No actual source code has been written – every file is an empty stub. The agent's mission is to understand the intended architecture and begin implementing components while adhering to documented design decisions.
-
-### 2. Planned Architecture
-
-Distributed across four major domains:
-
-#### a) Backend (Node.js + TypeScript)
-- **API Gateway**: single entry point, JWT auth, rate limiting.
-- **Schema Engine**: per‑tenant customizable entities validated via JSON Schema.
-- **Security**: RLS (Row Level Security) in PostgreSQL, ABAC policies.
-- **Async communication**: publishes events to RabbitMQ/Kafka for workers.
-
-#### b) Workers (Java 21 + Spring Boot)
-Heavy background processing with Virtual Threads (Project Loom):
-- **audit-worker**: consumes `tenant-events` and persists audit logs.
-- **notification-worker**: consumes `notification-events` and sends emails.
-- **report-worker**: consumes `report-events`, generates CSVs from tenant data.
-- **llm-worker**: consumes `llm-events`, suggests JSON schemas via OpenAI and executes RAG.
-
-#### c) AI Platform (Python)
-Independent containerized services:
-- **rag-engine**: Retrieval‑Augmented Generation engine using Qdrant.
-- **embeddings**: embedding generation (OpenAI, SentenceTransformers, etc.).
-- **model-hub**: cataloging and versioning of fine‑tuned models.
-
-#### d) Frontends (Next.js 14 + Turborepo)
-- **admin-portal**: tenant, user, and global settings management.
-- **tenant-portal**: white‑label interface per tenant.
-- **shared-ui**: reusable component library (shadcn/ui + Tailwind).
-
-All inter‑service communication is asynchronous (via broker) and data isolation is enforced by PostgreSQL RLS, activated per‑request with `SET app.current_tenant_id`.
-
-### 3. Expanded Directory Structure
-
-```
-tenentis-os/
-├── src/                              # TypeScript backend
-│   ├── api/
-│   │   ├── controllers/
-│   │   ├── middlewares/
-│   │   └── routes/
-│   ├── services/
-│   ├── repositories/
-│   ├── db/
-│   │   ├── connection.ts
-│   │   ├── migrations/
-│   │   └── seeds/
-│   ├── schema/
-│   ├── security/
-│   ├── events/
-│   └── utils/
-│
-├── workers/                          # Java 21 + Spring Boot
-│   ├── audit-worker/
-│   ├── notification-worker/
-│   ├── report-worker/
-│   └── llm-worker/
-│
-├── frontend/                         # Turborepo monorepo
-│   ├── admin-portal/
-│   ├── tenant-portal/
-│   └── shared-ui/
-│
-├── ai-platform/                      # Python services
-│   ├── rag-engine/
-│   ├── embeddings/
-│   └── model-hub/
-│
-├── shared/                           # Shared types, constants, API client
-├── tests/                            # Unit, integration, e2e, performance
-├── infrastructure/                   # Docker, K8s, Terraform, monitoring, CI/CD
-└── docs/
-```
-
-### 4. Current Repository State
-
-- **Initial commit**: directory scaffold and `README.md` only.
-- **Empty configuration files**: `package.json`, `tsconfig.json`, `turbo.json`, `pnpm-workspace.yaml`, etc.
-- **No source code** exists in any file.
-
-### 5. Agent Tasks
-
-#### a) Initial Environment Setup
-1. Create root `package.json` (or per‑workspace) with `dev`, `build`, `test`, `lint` scripts.
-2. Configure `tsconfig.json` with path aliases.
-3. If using pnpm workspaces, create `pnpm-workspace.yaml`.
-4. Set up Turborepo (`turbo.json`) to orchestrate builds and tests.
-5. Create `docker-compose.yml` for PostgreSQL, RabbitMQ, Redis, Qdrant.
-6. Write `Dockerfile` for each service (existing stubs are empty).
-
-#### b) Incremental Implementation
-- Start with backend: DB connection, tenant middleware, authentication.
-- Then workers: Java classes with RabbitMQ listeners and business logic.
-- Frontends: scaffold Next.js projects with Tailwind and shadcn/ui.
-- AI: create Python services with FastAPI and Qdrant integration.
-- Tests: structure suites with Jest, Playwright, k6.
-- Infrastructure: write Kubernetes manifests, Terraform, CI/CD pipelines.
-
-#### c) Mandatory Coding Standards
-- **Tenant isolation**: every data access must be preceded by `SET app.current_tenant_id`.
-- **Virtual Threads**: Java workers must enable `spring.threads.virtual.enabled: true`.
-- **Multi‑stage Docker**: build with `maven:3.9-eclipse-temurin-21`, runtime with `eclipse-temurin:21-jre-alpine`.
-- **Idempotency in workers**: messages may be redelivered; implement idempotency.
-- **Structured logging**: JSON or standard format with level, tenant, traceId.
-- **Testing**: follow the test pyramid (many unit, some integration, few e2e).
-
-### 6. Development Setup (Step by Step)
-
-#### Prerequisites
-- Docker & Docker Compose
-- Node.js 20+
-- pnpm
-- JDK 21 (optional, use container)
-- Python 3.11 (optional, use container)
-
-#### Project Initialization
-```bash
-# 1. Clone repo
-git clone <repo-url>
-cd tenentis-os
-
-# 2. Start infrastructure
-docker-compose up -d
-
-# 3. Install backend dependencies
-cd src
-pnpm init                    # if package.json missing
-pnpm add express typescript ...
-pnpm install
-cd ..
-
-# 4. Run migrations (once implemented)
-pnpm run migrate
-
-# 5. Start API in dev mode
-pnpm run dev
-
-# 6. Build & run workers (via Docker)
-cd workers/audit-worker
-docker build -t audit-worker .
-docker run --rm audit-worker
-```
-
-### 7. Essential Implementation Examples
-
-#### Tenant Middleware (TypeScript)
-```typescript
-// src/api/middlewares/tenant.middleware.ts
-import { Request, Response, NextFunction } from 'express';
-import { pool } from '../../db/connection';
-
-export async function tenantContext(req: Request, res: Response, next: NextFunction) {
-  const tenantId = req.headers['x-tenant-id'] as string;
-  if (!tenantId) return res.status(400).json({ error: 'Tenant ID required' });
-  
-  const client = await pool.connect();
-  try {
-    await client.query('SET app.current_tenant_id = $1', [tenantId]);
-    (req as any).dbClient = client;
-    next();
-  } catch (err) {
-    client.release();
-    next(err);
-  }
-}
-```
-
-#### Java Worker (simplified Audit Processor)
-```java
-@RabbitListener(queues = "${app.queue}")
-public void process(Map<String, Object> event) {
-    String tenantId = (String) event.get("tenantId");
-    jdbcTemplate.execute("SET app.current_tenant_id = '" + tenantId + "'");
-    jdbcTemplate.update("INSERT INTO audit_logs (...) VALUES (...)", ...);
-}
-```
-
-### 8. Contribution Policies
-- Code must be written in English (variable names, comments may be in Portuguese).
-- Commits follow Conventional Commits (`feat:`, `fix:`, `docs:`, etc.).
-- Pull Requests require review and passing automated tests.
-- Every new feature must include unit tests and, where applicable, integration tests.
-
----
-
-<div align="center">
-  <p>📘 <strong>Tenentis OS</strong> — Construído com isolamento real, escalabilidade e IA generativa.</p>
-  <p>Built with true tenant isolation, scalability, and generative AI.</p>
-</div>
-```
-
----
-
+1. A identidade do tenant nunca vem do cliente (headers, body, query). Ela só
+   existe depois de `MembershipAuthorizer.authorize`, que verifica uma
+   associação ativa do sujeito autenticado em um tenant ativo.
+2. A identidade do usuário vem de um `TrustedPrincipal` criado por um
+   adaptador de autenticação que já verificou as credenciais.
+3. O contexto do tenant é local à transação: use `withTenantTransaction`
+   (`BEGIN` + `set_config(..., true)`). Nunca use `SET` de sessão.
+4. SQL sempre parametrizado (template `sql` ou `query(texto, valores)`). Nunca
+   concatene strings em SQL.
+5. Falhe fechado: sem contexto não há linhas; contexto inválido gera erro.
+6. Respeite os papéis: `tenentis_app` não é superusuário, não é dono de tabelas
+   e não tem `BYPASSRLS`; migrações só com `tenentis_migrator`.
+7. Tabelas por tenant: `tenant_id` obrigatório, chave `(tenant_id, id)`, FKs
+   compostas e `tenentis.apply_tenant_isolation`.
+8. `pnpm test:tenant` (PostgreSQL real) é obrigatório e deve continuar verde.

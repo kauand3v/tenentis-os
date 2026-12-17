@@ -1,0 +1,4 @@
+# Tenentis OS is currently a single package. Add workspace packages here only
+# when a second package actually exists (see docs/architecture/overview.md).
+packages:
+  - "."
