@@ -12,6 +12,9 @@ import pg from 'pg';
  *    rolls that file back completely.
  *  - Applied files are recorded with a SHA-256 checksum. Editing an applied
  *    migration is detected and refused: write a new migration instead.
+ *  - Before anything is applied, the recorded history is checked against the
+ *    files: an applied migration missing from disk, an edited applied file, or
+ *    a new file numbered below the latest applied version is refused.
  *  - A transaction-scoped advisory lock serializes concurrent runners.
  *  - The runner refuses to run as any role other than tenentis_migrator, so the
  *    application's credentials can never be used to change the schema.
@@ -72,6 +75,13 @@ export async function runMigrations(connectionString: string, dir = MIGRATIONS_D
         applied_at  timestamptz NOT NULL DEFAULT now()
       )`);
     await client.query('REVOKE ALL ON tenentis.schema_migrations FROM PUBLIC');
+    // Validate the whole history before applying anything: a missing,
+    // edited or out-of-order file means the database and the code disagree,
+    // and guessing would risk applying schema changes in the wrong order.
+    const history = await client.query<{ version: string; name: string; checksum: string }>(
+      'SELECT version, name, checksum FROM tenentis.schema_migrations ORDER BY version',
+    );
+    assertHistoryMatches(files, history.rows);
     await client.query('COMMIT');
 
     const applied: string[] = [];
@@ -109,5 +119,31 @@ export async function runMigrations(connectionString: string, dir = MIGRATIONS_D
     return { applied, skipped };
   } finally {
     await client.end();
+  }
+}
+
+/** @internal exported for tests. Throws when files and recorded history disagree. */
+export function assertHistoryMatches(
+  files: readonly MigrationFile[],
+  history: readonly { version: string; name: string; checksum: string }[],
+): void {
+  const byVersion = new Map(files.map((f) => [f.version, f]));
+  for (const row of history) {
+    const file = byVersion.get(row.version);
+    if (!file) {
+      throw new Error(`applied migration ${row.name} is missing from the migrations directory; restore it (never delete applied migrations)`);
+    }
+    if (file.checksum !== row.checksum) {
+      throw new Error(`migration ${file.name} was modified after being applied; add a new migration instead`);
+    }
+  }
+  const latest = history.reduce((max, r) => (r.version > max ? r.version : max), '');
+  const appliedVersions = new Set(history.map((r) => r.version));
+  const outOfOrder = files.filter((f) => !appliedVersions.has(f.version) && f.version < latest);
+  if (outOfOrder.length > 0) {
+    throw new Error(
+      `migration ${outOfOrder.map((f) => f.name).join(', ')} is numbered below the latest applied version ${latest}; ` +
+        'renumber it after the latest applied migration',
+    );
   }
 }
