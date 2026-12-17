@@ -226,4 +226,23 @@ describe('transport hygiene', () => {
     });
     expect(big.status).toBe(413);
   });
+
+  it('malformed percent-encoding in the path is a client error, not a 500', async () => {
+    const before = unexpected.length;
+    const r = await call('GET', `/v1/tenants/${world.tenantA.id}/contacts/%E0%A4%A`, { token: world.alice.token });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe('bad_request');
+    const t = await call('GET', '/v1/tenants/%ZZ/contacts', { token: world.alice.token });
+    expect(t.status).toBe(400);
+    expect(unexpected.length).toBe(before);
+  });
+
+  it('unauthenticated requests are rejected before the request body is parsed', async () => {
+    const res = await fetch(`${base}${contactsPath(world.tenantA.id)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'not json',
+    });
+    expect(res.status).toBe(401);
+  });
 });

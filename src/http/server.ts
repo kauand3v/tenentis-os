@@ -126,6 +126,14 @@ const routes: readonly Route[] = [
   })),
 ];
 
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new TenentisError('bad_request', 400, 'malformed percent-encoding in path');
+  }
+}
+
 function asObject(body: unknown): Record<string, unknown> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new ValidationError(['body must be a JSON object']);
   return body as Record<string, unknown>;
@@ -184,19 +192,19 @@ async function handle(req: IncomingMessage, res: ServerResponse, options: Server
       pathMatched = true;
       if (r.method !== req.method) continue;
       const params: Record<string, string> = {};
-      r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]!)));
+      r.keys.forEach((k, i) => (params[k] = decodePathSegment(m[i + 1]!)));
       matched = { route: r, params };
       break;
     }
     if (!matched) return send(res, pathMatched ? 405 : 404, { error: pathMatched ? 'method_not_allowed' : 'not_found' });
 
-    const body = await readJson(req);
     const { route: r, params } = matched;
-    const result = await options.boundary.run(
-      { headers: req.headers, requestedTenantId: params.tenantId! },
-      r.permission,
-      (scope) => r.handler(scope, { params, query: url.searchParams, body }),
-    );
+    // Authenticate and authorize first, so anonymous or foreign callers get
+    // 401/403 without their body being read; then read the body OUTSIDE the
+    // database transaction, so a slow client cannot hold a connection open.
+    const ctx = await options.boundary.authorize({ headers: req.headers, requestedTenantId: params.tenantId! }, r.permission);
+    const body = await readJson(req);
+    const result = await options.boundary.execute(ctx, (scope) => r.handler(scope, { params, query: url.searchParams, body }));
     send(res, result.status, result.body);
   } catch (error) {
     if (error instanceof TenentisError) {
