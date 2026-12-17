@@ -82,6 +82,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+      secrets: [extra_ca]
     command: ["sh", "-c", "node src/cli/bootstrap.ts && node src/cli/migrate.ts && node src/cli/seed-dev.ts"]
     environment:
       TENENTIS_BOOTSTRAP_DATABASE_URL: postgres://postgres:${TENENTIS_PG_SUPERUSER_PASSWORD}@postgres:5432/tenentis_dev
@@ -103,6 +104,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+      secrets: [extra_ca]
     command: ["node", "src/cli/serve.ts"]
     environment:
       HOST: 0.0.0.0
@@ -123,3 +125,8 @@ services:
 
 volumes:
   tenentis-pg:
+
+secrets:
+  # Optional CA bundle for TLS-intercepting proxies during the image build.
+  extra_ca:
+    file: ${TENENTIS_EXTRA_CA_FILE:-/dev/null}

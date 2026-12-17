@@ -68,7 +68,7 @@ async function runDisposable(adminUrl: string): Promise<EvidenceReport> {
     await server.end();
     fail(`PostgreSQL 14 or newer is required (server_version_num=${version})`);
   }
-  await server.query(`CREATE DATABASE ${database}`);
+  await server.query(`CREATE DATABASE ${database}`); // lint-allow: identifier is locally generated hex (CREATE DATABASE takes no bind parameters)
   await server.end();
 
   try {
@@ -84,7 +84,7 @@ async function runDisposable(adminUrl: string): Promise<EvidenceReport> {
   } finally {
     const c = new pg.Client({ connectionString: adminUrl, application_name: 'tenentis-demo-teardown' });
     await c.connect();
-    await c.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    await c.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`); // lint-allow: locally generated hex identifier
     await c.end();
   }
 }

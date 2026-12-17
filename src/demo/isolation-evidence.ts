@@ -242,7 +242,7 @@ export async function runIsolationEvidence(urls: EvidenceUrls, env = process.env
       // Simulate a bug: someone sets SESSION-level context on the pooled connection.
       const dirty = await appPool.connect();
       const dirtyPid = (await dirty.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
-      await dirty.query("SELECT set_config('tenentis.tenant_id', $1, false)", [tenantB.id]);
+      await dirty.query("SELECT set_config('tenentis.tenant_id', $1, false)", [tenantB.id]); // lint-allow: deliberate poisoning to demonstrate detection
       dirty.release();
       const refused = await call('GET', contacts(tenantA.id), { token: people.alice.token });
       const recovered = await call('GET', contacts(tenantA.id), { token: people.alice.token });

@@ -34,7 +34,7 @@ const CONTEXT_SETTING_QUERY =
 // Session-level (is_local = false) on purpose: it overwrites leaked
 // session-level values. Empty string reads as "no context" (fail closed).
 const SCRUB_SESSION_CONTEXT_QUERY =
-  "SELECT set_config('tenentis.tenant_id', '', false), set_config('tenentis.subject_id', '', false)";
+  "SELECT set_config('tenentis.tenant_id', '', false), set_config('tenentis.subject_id', '', false)"; // lint-allow: scrubs leaked session state
 
 const LEAK_CHECK_QUERY =
   "SELECT NULLIF(current_setting('tenentis.tenant_id', true), '') AS tenant_id, " +
