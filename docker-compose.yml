@@ -127,6 +127,8 @@ volumes:
   tenentis-pg:
 
 secrets:
-  # Optional CA bundle for TLS-intercepting proxies during the image build.
+  # Optional CA bundle for TLS-intercepting proxies during the image build. The
+  # default is an empty file inside the project; newer Compose/Bake versions refuse
+  # files outside the project directory, so copy your CA to docker/extra-ca.local.pem.
   extra_ca:
-    file: ${TENENTIS_EXTRA_CA_FILE:-/dev/null}
+    file: ${TENENTIS_EXTRA_CA_FILE:-./docker/no-extra-ca.pem}
