@@ -233,6 +233,7 @@ The current repository root exposes the following top-level areas and files. The
 ├── src/
 ├── tests/
 ├── workers/
+├── db/                  # bootstrap SQL and migrations
 ├── .env.example
 ├── package.json
 ├── pnpm-workspace.yaml
@@ -274,30 +275,38 @@ Before treating the project as suitable for sensitive or production workloads, v
 
 RLS is one layer in a larger security model. It does not replace authentication, authorization, least privilege, secure configuration, or testing.
 
+## Implemented today
+
+The first executable vertical slice exists (see `AGENTS.md` and
+`docs/architecture/overview.md`):
+
+| Capability | Status |
+|---|---|
+| PostgreSQL roles (app / authz / admin / migrator), bootstrap and SQL migrations | Implemented, tested locally |
+| FORCE RLS on every table, transaction-local tenant context, pool-leak detection | Implemented, tested locally |
+| Trusted principal interface and membership authorization | Implemented, tested locally |
+| Tenant lifecycle, subjects, memberships, append-only audit | Implemented, tested locally |
+| Controlled JSONB extension fields | Minimal foundation, tested locally |
+| Module contract and the reference `contacts` module | Implemented, tested locally |
+| Transport-neutral request boundary + minimal node:http JSON API | Implemented, tested locally |
+| CI security gate (`.github/workflows/tenant-security.yml`) | Defined, not yet run in CI |
+| OIDC adapter, workers, brokers, AI, frontends, deployment | Not implemented |
+
+Nothing here is production-ready yet. See `docs/architecture/security.md` for
+the threat model and known limits.
+
 ## Build, run, and test
 
-The repository contains package and infrastructure manifests, but the commands previously shown in this README have not been validated here against the current scripts and service definitions. To avoid publishing broken quick-start instructions, this document intentionally does not claim a one-command installation or production deployment.
+```bash
+cp .env.example .env && set -a && . ./.env && set +a
+docker compose up -d postgres
+pnpm install --frozen-lockfile
+pnpm db:bootstrap      # privileged, once per database
+pnpm db:migrate
+pnpm test              # typecheck + unit tests + tenant security gate (real PostgreSQL)
+```
 
-Before documenting a command, verify it against:
-
-- `package.json` and workspace package manifests;
-- the actual package manager and lockfile;
-- `docker-compose.yml` and referenced Dockerfiles;
-- database migration and seed scripts;
-- worker entry points;
-- available test scripts and required test services.
-
-A useful verification sequence for maintainers is:
-
-1. Install dependencies from the committed lockfile.
-2. Run formatting, linting, and type-checking scripts that actually exist.
-3. Start the minimum supported database and dependencies.
-4. Apply migrations from a clean database.
-5. Run unit and integration tests.
-6. Run explicit multi-tenant isolation tests using the application database role.
-7. Record the exact commands, versions, and outcomes in the documentation.
-
-No test-coverage percentage or benchmark result is published here because the figures in the previous README were not accompanied by reproducible reports or methodology.
+Full instructions: `docs/guides/development/setup.md`.
 
 ## Roadmap
 

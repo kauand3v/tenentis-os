@@ -1,0 +1,27 @@
+# Local development and test database for Tenentis OS.
+#
+# Only PostgreSQL is defined: it is the only service the current
+# implementation uses. Brokers, caches and vector stores from the original
+# design are not implemented and are intentionally not started here.
+#
+# The superuser password is required from the environment (see .env.example);
+# there is no default. The port is bound to 127.0.0.1 only.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TENENTIS_PG_SUPERUSER_PASSWORD:?set TENENTIS_PG_SUPERUSER_PASSWORD (see .env.example)}
+      POSTGRES_DB: tenentis_dev
+    ports:
+      - "127.0.0.1:${TENENTIS_PG_PORT:-54329}:5432"
+    volumes:
+      - tenentis-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tenentis_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  tenentis-pg:

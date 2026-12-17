@@ -1,0 +1,86 @@
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
+import type { TestProject } from 'vitest/node';
+import { runBootstrap } from '../../src/db/bootstrap.ts';
+import { runMigrations } from '../../src/db/migrate.ts';
+
+/**
+ * Creates a fresh, uniquely named database on a DISPOSABLE PostgreSQL server,
+ * bootstraps the Tenentis roles with random passwords, applies all migrations
+ * as tenentis_migrator, and hands per-role connection URLs to the tests.
+ *
+ * TENENTIS_TEST_DATABASE_ADMIN_URL must point to a privileged account on a
+ * throwaway server (docker compose service, CI service container). The gate
+ * fails, it does not skip, when the variable is missing. Non-local hosts are
+ * refused unless TENENTIS_TEST_ALLOW_REMOTE_DB=1, to avoid running against a
+ * shared or production server by accident.
+ *
+ * Note: PostgreSQL roles are cluster-wide. Bootstrap resets the Tenentis role
+ * passwords, so do not point two concurrent test runs at the same server.
+ */
+export interface TestDatabaseUrls {
+  admin: string;
+  app: string;
+  authz: string;
+  migrator: string;
+  privileged: string;
+  database: string;
+}
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    tenentisDb: TestDatabaseUrls;
+  }
+}
+
+function withDatabase(url: string, database: string, user?: string, password?: string): string {
+  const u = new URL(url);
+  u.pathname = `/${database}`;
+  if (user !== undefined) u.username = user;
+  if (password !== undefined) u.password = password;
+  return u.toString();
+}
+
+export default async function setup(project: TestProject): Promise<() => Promise<void>> {
+  const adminUrl = process.env.TENENTIS_TEST_DATABASE_ADMIN_URL;
+  if (!adminUrl) {
+    throw new Error(
+      'TENENTIS_TEST_DATABASE_ADMIN_URL is required for the tenant security gate ' +
+        '(privileged URL of a disposable PostgreSQL server, e.g. from `docker compose up -d postgres`).',
+    );
+  }
+  const host = new URL(adminUrl).hostname;
+  if (!['localhost', '127.0.0.1', '::1', 'postgres'].includes(host) && process.env.TENENTIS_TEST_ALLOW_REMOTE_DB !== '1') {
+    throw new Error(`refusing to run security tests against non-local host "${host}"`);
+  }
+
+  const database = `tenentis_test_${randomBytes(6).toString('hex')}`;
+  const server = new pg.Client({ connectionString: adminUrl });
+  await server.connect();
+  // Identifier is generated locally from hex characters only.
+  await server.query(`CREATE DATABASE ${database}`);
+  await server.end();
+
+  const pw = () => randomBytes(24).toString('base64url');
+  const passwords = { migrator: pw(), app: pw(), authz: pw(), admin: pw() };
+  const privileged = withDatabase(adminUrl, database);
+  await runBootstrap(privileged, passwords);
+  await runMigrations(withDatabase(adminUrl, database, 'tenentis_migrator', passwords.migrator));
+
+  project.provide('tenentisDb', {
+    admin: withDatabase(adminUrl, database, 'tenentis_admin', passwords.admin),
+    app: withDatabase(adminUrl, database, 'tenentis_app', passwords.app),
+    authz: withDatabase(adminUrl, database, 'tenentis_authz', passwords.authz),
+    migrator: withDatabase(adminUrl, database, 'tenentis_migrator', passwords.migrator),
+    privileged,
+    database,
+  });
+
+  return async () => {
+    if (process.env.TENENTIS_TEST_KEEP_DB === '1') return;
+    const c = new pg.Client({ connectionString: adminUrl });
+    await c.connect();
+    await c.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    await c.end();
+  };
+}
