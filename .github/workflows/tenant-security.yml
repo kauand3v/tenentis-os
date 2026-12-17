@@ -2,13 +2,19 @@ name: tenant-security
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: tenant-security-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # Typecheck, lint, unit tests, security gate and the isolation demo on
+  # PostgreSQL 16 (the reference version).
   gate:
     runs-on: ubuntu-latest
     services:
@@ -28,6 +34,7 @@ jobs:
     env:
       # Disposable CI service container; not a secret.
       TENENTIS_TEST_DATABASE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@localhost:5432/postgres
+      TENENTIS_DEMO_DATABASE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -37,6 +44,100 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm lint
       - run: pnpm test:unit
-      - name: Tenant isolation security gate (real PostgreSQL)
+      - name: Tenant isolation security gate (real PostgreSQL 16)
         run: pnpm test:tenant
+      - name: Isolation evidence demo
+        run: pnpm demo:isolation
+
+  # The security gate on every other supported PostgreSQL major version.
+  postgres-versions:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["14", "15", "17", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-disposable-password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      TENENTIS_TEST_DATABASE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Security gate on PostgreSQL ${{ matrix.postgres }}
+        run: pnpm test:tenant
+
+  # The security gate with the runtime roles going through PgBouncer in
+  # transaction pooling mode (docker compose services from the quickstart).
+  pgbouncer:
+    runs-on: ubuntu-latest
+    env:
+      TENENTIS_PG_SUPERUSER_PASSWORD: ci-only-disposable-password
+      TENENTIS_TEST_DATABASE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@127.0.0.1:54330/postgres
+      TENENTIS_TEST_POOLER_URL: postgres://127.0.0.1:64330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start PostgreSQL test server and PgBouncer
+        run: docker compose --profile pgbouncer up -d --wait postgres-test pgbouncer-test
+      - name: Confirm PgBouncer runs in transaction mode
+        run: |
+          PGPASSWORD="$TENENTIS_PG_SUPERUSER_PASSWORD" psql -h 127.0.0.1 -p 64330 -U postgres pgbouncer -tAc "SHOW CONFIG" | grep -E '^pool_mode\|transaction\|'
+      - name: Security gate through PgBouncer
+        run: pnpm test:tenant
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile pgbouncer logs
+
+  # Follows the Docker quickstart from docs/quickstart.md on a clean runner.
+  docker-quickstart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm env:init
+      - name: Start everything (dev + test servers, PgBouncer, setup, API through PgBouncer)
+        run: |
+          set -a; . ./.env; set +a
+          export TENENTIS_API_DB_HOST=pgbouncer TENENTIS_API_DB_PORT=6432
+          docker compose --profile app --profile pgbouncer up -d --build --wait
+      - name: Exercise the API
+        run: |
+          set -a; . ./.env; set +a
+          ./scripts/smoke-api.sh
+      - name: Security gate and demo against the compose test server
+        run: |
+          set -a; . ./.env; set +a
+          pnpm test:tenant
+          pnpm demo:isolation
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile app --profile pgbouncer logs
