@@ -1,29 +1,47 @@
 /**
  * pnpm dev:seed
  *
- * DEVELOPMENT ONLY. Creates two tenants, two subjects with memberships and
- * prints the tenant ids. Uses the admin pool, so every action is audited.
+ * DEVELOPMENT ONLY. Idempotently ensures two synthetic tenants ("acme" and
+ * "globex"), two subjects (alice, bob from issuer https://dev.local, matching
+ * the default TENENTIS_DEV_TOKENS) and their owner memberships, then prints the
+ * tenant ids. Re-running prints the same ids. Uses the admin pool, so every
+ * change is audited.
  * Required environment: TENENTIS_ADMIN_DATABASE_URL
  */
 import { createPool, databaseUrlFromEnv } from '../db/pools.ts';
-import { TenantProvisioning } from '../tenancy/provisioning.ts';
+import { TenantProvisioning, type Tenant } from '../tenancy/provisioning.ts';
 
 if (process.env.NODE_ENV === 'production') {
   console.error('dev:seed must not run in production');
   process.exit(2);
 }
 
+const ISSUER = 'https://dev.local';
 const pool = createPool('admin', { connectionString: databaseUrlFromEnv('admin'), max: 2 });
 try {
   const prov = new TenantProvisioning(pool, 'dev-seed');
-  const suffix = Date.now().toString(36);
-  const acme = await prov.createTenant({ slug: `acme-${suffix}`, displayName: 'Acme (dev)' });
-  const globex = await prov.createTenant({ slug: `globex-${suffix}`, displayName: 'Globex (dev)' });
-  const alice = await prov.ensureSubject({ issuer: 'https://dev.local', externalId: 'alice', displayName: 'Alice' });
-  const bob = await prov.ensureSubject({ issuer: 'https://dev.local', externalId: 'bob', displayName: 'Bob' });
+
+  async function ensureTenant(slug: string, displayName: string): Promise<Tenant> {
+    const { rows } = await pool.query<Tenant>(
+      'SELECT id, slug, display_name, status FROM tenentis.tenants WHERE slug = $1',
+      [slug],
+    );
+    return rows[0] ?? prov.createTenant({ slug, displayName });
+  }
+
+  const acme = await ensureTenant('acme', 'Acme (synthetic dev tenant)');
+  const globex = await ensureTenant('globex', 'Globex (synthetic dev tenant)');
+  const alice = await prov.ensureSubject({ issuer: ISSUER, externalId: 'alice', displayName: 'Alice' });
+  const bob = await prov.ensureSubject({ issuer: ISSUER, externalId: 'bob', displayName: 'Bob' });
   await prov.grantMembership({ tenantId: acme.id, subjectId: alice.id, role: 'owner' });
   await prov.grantMembership({ tenantId: globex.id, subjectId: bob.id, role: 'owner' });
-  console.log(JSON.stringify({ acme: acme.id, globex: globex.id, alice: 'alice -> acme (owner)', bob: 'bob -> globex (owner)' }, null, 2));
+  console.log(
+    JSON.stringify(
+      { acme: acme.id, globex: globex.id, members: { alice: 'owner of acme', bob: 'owner of globex' }, issuer: ISSUER },
+      null,
+      2,
+    ),
+  );
 } finally {
   await pool.end();
 }

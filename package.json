@@ -17,7 +17,8 @@
     "db:migrate": "node src/cli/migrate.ts",
     "dev:seed": "node src/cli/seed-dev.ts",
     "dev:serve": "node src/cli/serve.ts",
-    "demo:isolation": "node src/cli/demo-isolation.ts"
+    "demo:isolation": "node src/cli/demo-isolation.ts",
+    "env:init": "node src/cli/env-init.ts"
   },
   "dependencies": {
     "pg": "8.23.1"

@@ -64,9 +64,9 @@ async function runDisposable(adminUrl: string): Promise<EvidenceReport> {
     fail(`cannot connect with TENENTIS_DEMO_DATABASE_ADMIN_URL (${(e as Error).message}). Is PostgreSQL running? Try: docker compose up -d postgres`);
   }
   const version = Number((await server.query<{ v: string }>("SELECT current_setting('server_version_num') AS v")).rows[0]?.v ?? 0);
-  if (version < 160000) {
+  if (version < 140000) {
     await server.end();
-    fail(`PostgreSQL 16 or newer is required (server_version_num=${version})`);
+    fail(`PostgreSQL 14 or newer is required (server_version_num=${version})`);
   }
   await server.query(`CREATE DATABASE ${database}`);
   await server.end();
