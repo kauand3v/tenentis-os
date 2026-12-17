@@ -101,6 +101,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Compose validates every service's variables, so the documented first
+      # step (a generated .env) is needed even for the database-only services.
+      # The job-level superuser password above takes precedence over .env.
+      - run: pnpm env:init
       - name: Start PostgreSQL test server and PgBouncer
         run: docker compose --profile pgbouncer up -d --wait postgres-test pgbouncer-test
       - name: Confirm PgBouncer runs in transaction mode
