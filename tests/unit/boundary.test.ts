@@ -43,7 +43,9 @@ describe('withTenantTransaction protocol', () => {
     expect(log[1]).toContain("current_setting('tenentis.tenant_id', true)");
     expect(log[2]).toContain("set_config('tenentis.tenant_id', $1, true)");
     expect(log[2]).toContain("set_config('tenentis.subject_id', $2, true)");
-    expect(log[2]).toContain(JSON.stringify([T, S]));
+    expect(log[2]).toContain("set_config('statement_timeout', $3, true)");
+    expect(log[2]).toContain("set_config('idle_in_transaction_session_timeout', $4, true)");
+    expect(log[2]).toContain(JSON.stringify([T, S, '30s', '30s']));
     expect(log[3]).toBe('SELECT $1 [1]');
     expect(log[4]).toBe('COMMIT');
     expect(release).toHaveBeenCalledWith(false);
@@ -72,6 +74,25 @@ describe('withTenantTransaction protocol', () => {
     const work = vi.fn();
     await expect(withTenantTransaction(pool, ctx, work)).rejects.toThrow(/carried tenant context/);
     expect(work).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledWith(true);
+  });
+
+  it('scrubs leaked session state on the server connection (pooler safe) before discarding it', async () => {
+    const { pool, log, release } = fakePool({ leaked: true });
+    const ctx = issueAuthorizedContext({ tenantId: T, subjectId: S, role: 'member' });
+    await expect(withTenantTransaction(pool, ctx, vi.fn())).rejects.toThrow(/carried tenant context/);
+    expect(log[2]).toBe("SELECT set_config('tenentis.tenant_id', '', false), set_config('tenentis.subject_id', '', false)");
+    expect(log[3]).toBe('COMMIT');
+    expect(log).not.toContain('ROLLBACK');
+    expect(log.some((l) => l.includes("set_config('tenentis.tenant_id', $1"))).toBe(false); // context never set
+    expect(release).toHaveBeenCalledWith(true);
+  });
+
+  it('falls back to ROLLBACK and still discards the connection if the scrub fails', async () => {
+    const { pool, log, release } = fakePool({ leaked: true, failOn: /'', false/ });
+    const ctx = issueAuthorizedContext({ tenantId: T, subjectId: S, role: 'member' });
+    await expect(withTenantTransaction(pool, ctx, vi.fn())).rejects.toThrow(/carried tenant context/);
+    expect(log.at(-1)).toBe('ROLLBACK');
     expect(release).toHaveBeenCalledWith(true);
   });
 

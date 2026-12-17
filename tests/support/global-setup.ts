@@ -15,6 +15,13 @@ import { runMigrations } from '../../src/db/migrate.ts';
  * refused unless TENENTIS_TEST_ALLOW_REMOTE_DB=1, to avoid running against a
  * shared or production server by accident.
  *
+ * Optional: TENENTIS_TEST_POOLER_URL (e.g. postgres://127.0.0.1:6432) routes the
+ * RUNTIME roles (app, authz, admin) through a connection pooler such as
+ * PgBouncer in transaction mode that fronts the same server. Bootstrap,
+ * migrations and privileged assertions stay on the direct connection. The
+ * pooler must be able to authenticate the tenentis_* roles (e.g. PgBouncer
+ * auth_query); see docs/testing.md.
+ *
  * Note: PostgreSQL roles are cluster-wide. Bootstrap resets the Tenentis role
  * passwords, so do not point two concurrent test runs at the same server.
  */
@@ -25,6 +32,8 @@ export interface TestDatabaseUrls {
   migrator: string;
   privileged: string;
   database: string;
+  /** True when runtime roles connect through TENENTIS_TEST_POOLER_URL. */
+  pooled: boolean;
 }
 
 declare module 'vitest' {
@@ -33,8 +42,13 @@ declare module 'vitest' {
   }
 }
 
-function withDatabase(url: string, database: string, user?: string, password?: string): string {
+function withDatabase(url: string, database: string, user?: string, password?: string, via?: string): string {
   const u = new URL(url);
+  if (via !== undefined) {
+    const p = new URL(via);
+    u.hostname = p.hostname;
+    u.port = p.port;
+  }
   u.pathname = `/${database}`;
   if (user !== undefined) u.username = user;
   if (password !== undefined) u.password = password;
@@ -54,6 +68,14 @@ export default async function setup(project: TestProject): Promise<() => Promise
     throw new Error(`refusing to run security tests against non-local host "${host}"`);
   }
 
+  const poolerUrl = process.env.TENENTIS_TEST_POOLER_URL || undefined;
+  if (poolerUrl) {
+    const ph = new URL(poolerUrl).hostname;
+    if (!['localhost', '127.0.0.1', '::1', 'pgbouncer'].includes(ph) && process.env.TENENTIS_TEST_ALLOW_REMOTE_DB !== '1') {
+      throw new Error(`refusing to run security tests through non-local pooler "${ph}"`);
+    }
+  }
+
   const database = `tenentis_test_${randomBytes(6).toString('hex')}`;
   const server = new pg.Client({ connectionString: adminUrl });
   await server.connect();
@@ -68,12 +90,13 @@ export default async function setup(project: TestProject): Promise<() => Promise
   await runMigrations(withDatabase(adminUrl, database, 'tenentis_migrator', passwords.migrator));
 
   project.provide('tenentisDb', {
-    admin: withDatabase(adminUrl, database, 'tenentis_admin', passwords.admin),
-    app: withDatabase(adminUrl, database, 'tenentis_app', passwords.app),
-    authz: withDatabase(adminUrl, database, 'tenentis_authz', passwords.authz),
+    admin: withDatabase(adminUrl, database, 'tenentis_admin', passwords.admin, poolerUrl),
+    app: withDatabase(adminUrl, database, 'tenentis_app', passwords.app, poolerUrl),
+    authz: withDatabase(adminUrl, database, 'tenentis_authz', passwords.authz, poolerUrl),
     migrator: withDatabase(adminUrl, database, 'tenentis_migrator', passwords.migrator),
     privileged,
     database,
+    pooled: poolerUrl !== undefined,
   });
 
   return async () => {

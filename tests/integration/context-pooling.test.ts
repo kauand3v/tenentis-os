@@ -4,7 +4,13 @@ import { withTenantTransaction, type TenantDb } from '../../src/db/tenant-transa
 import { TenantContextError } from '../../src/errors.ts';
 import * as contacts from '../../src/modules/contacts/repository.ts';
 import type { AuthorizedTenantContext } from '../../src/tenancy/context.ts';
-import { createTwoTenantWorld, openPools, type Pools, type TwoTenantWorld } from '../support/fixtures.ts';
+import { createTwoTenantWorld, openPools, urls, type Pools, type TwoTenantWorld } from '../support/fixtures.ts';
+
+// Behind a transaction-mode pooler (TENENTIS_TEST_POOLER_URL), backend pids
+// identify SERVER connections, which the pooler shares between clients, so
+// assertions about "same/different physical connection" only apply when the
+// runtime roles connect directly.
+const direct = !urls().pooled;
 
 // A pool with ONE connection guarantees every transaction reuses the same
 // physical connection, which is the worst case for context leakage.
@@ -43,7 +49,7 @@ describe('transaction-local tenant context', () => {
     );
     expect(inside).toMatchObject({ tenant: world.tenantA.id, subject: world.alice.subjectId });
     const after = await connectionState();
-    expect(after.pid).toBe(inside!.pid); // same physical connection
+    if (direct) expect(after.pid).toBe(inside!.pid); // same physical connection
     expect(after.tenant).toBeNull();
     expect(after.subject).toBeNull();
   });
@@ -103,8 +109,52 @@ describe('transaction-local tenant context', () => {
       TenantContextError,
     );
     const next = await connectionState();
-    expect(next.pid).not.toBe(dirtyPid); // the dirty connection was destroyed, not reused
+    if (direct) expect(next.pid).not.toBe(dirtyPid); // the dirty connection was destroyed, not reused
     expect(next.tenant).toBeNull();
+    // Recovery: the next tenant transaction works and sees only its tenant.
+    const seen = await withTenantTransaction(pools.app, ctxA, async (s) =>
+      s.db.one<{ tenant: string }>(sql`SELECT tenentis.current_tenant_id()::text AS tenant`),
+    );
+    expect(seen?.tenant).toBe(world.tenantA.id);
+  });
+
+  it('tenant transactions and runtime pools have server-side timeouts without client startup parameters', async () => {
+    const inside = await withTenantTransaction(pools.app, ctxA, async (s) =>
+      s.db.one<{ st: string; idle: string }>(sql`
+        SELECT current_setting('statement_timeout') AS st,
+               current_setting('idle_in_transaction_session_timeout') AS idle`),
+    );
+    expect(inside).toEqual({ st: '30s', idle: '30s' });
+    for (const pool of [pools.app, pools.authz, pools.admin]) {
+      const { rows } = await pool.query("SELECT current_setting('statement_timeout') AS st");
+      expect(rows[0].st).toBe('30s'); // role default from bootstrap
+    }
+  });
+
+  it('leaked session state is scrubbed on the server connection, so a pooler cannot hand it on', async () => {
+    // Poison with a parameterized session-level set_config (same effect as SET).
+    const client = await pools.app.connect();
+    await client.query("SELECT set_config('tenentis.tenant_id', $1, false), set_config('tenentis.subject_id', $2, false)", [
+      world.tenantB.id,
+      world.bob.subjectId,
+    ]);
+    client.release();
+
+    await expect(withTenantTransaction(pools.app, ctxA, async () => 'must not run')).rejects.toBeInstanceOf(
+      TenantContextError,
+    );
+    // Many consecutive transactions all succeed: no server connection still
+    // carries tenant B's session state (behind PgBouncer it would otherwise
+    // fail every client it is assigned to).
+    for (let i = 0; i < 10; i++) {
+      const seen = await withTenantTransaction(pools.app, ctxA, async (s) =>
+        s.db.one<{ tenant: string }>(sql`SELECT tenentis.current_tenant_id()::text AS tenant`),
+      );
+      expect(seen?.tenant).toBe(world.tenantA.id);
+    }
+    const idle = await connectionState();
+    expect(idle.tenant).toBeNull();
+    expect(idle.subject).toBeNull();
   });
 
   it('the TenantDb handle cannot be used after the transaction ends', async () => {
