@@ -67,3 +67,23 @@ None before this milestone. Now: see the table in `AGENTS.md` section 2 and
 - Advanced extension fields: required-field rollout, per-field indexes, schema
   version migration of stored values.
 - SentinelFlux, Shopify connector and AWS reference designs mentioned in the README.
+
+## Update: completion milestone (branch `commercial/tenentis-first-offer`)
+
+- `README.md` was rewritten from scratch to describe only verified behavior.
+  The old "Technology direction", "Repository layout" and broad roadmap
+  sections, and the links to the three nonexistent design documents, were
+  removed. Planned technologies (Java workers, brokers, AI, frontends) are now
+  listed only as not implemented.
+- New documentation: `docs/api.md`, `docs/configuration.md`, `docs/testing.md`,
+  `docs/pgbouncer.md`, `docs/troubleshooting.md`, `docs/deployment.md`,
+  `docs/licensing.md`. Updated: `docs/quickstart.md`,
+  `docs/guides/development/setup.md`, `docs/architecture/overview.md`,
+  `docs/architecture/security.md`, `docs/adr/004-runtime-stack.md`, `AGENTS.md`.
+- New non-empty files: `docker/Dockerfile`, `docker/pgbouncer/entrypoint.sh`,
+  `.dockerignore`, `scripts/smoke-api.sh`, `tools/lint.ts`,
+  `src/cli/env-init.ts`, `tests/integration/migrations.test.ts`.
+  `docker/no-extra-ca.pem` is intentionally empty (default for the optional
+  build CA secret).
+- The empty placeholder files listed above are still untouched. Deleting them
+  remains the owner's decision.

@@ -27,3 +27,14 @@ Runtime dependency: `pg` only. Dev dependencies: `typescript`, `vitest`,
 
 Express/Fastify, an ORM, node-pg-migrate, Turborepo, Java workers, brokers,
 Redis, Qdrant, Next.js. Each needs a concrete consumer and its own ADR.
+
+## Update (completion milestone)
+
+The decision stands. Later verification added:
+
+- PostgreSQL **14, 15, 16, 17 and 18** all pass the security gate (CI job
+  `postgres-versions`); 16 stays the default in compose and the main CI job.
+- PgBouncer in transaction mode is supported (see `docs/pgbouncer.md`). Pools
+  therefore send no startup parameters.
+- `pnpm lint` (`tools/lint.ts`, no dependency) checks formatting basics and
+  tenant-security rules. A full formatter such as Prettier was not adopted.

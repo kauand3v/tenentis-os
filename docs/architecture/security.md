@@ -34,9 +34,17 @@ and that the role has no elevated attributes.
 - Read by `tenentis.current_tenant_id()` / `current_subject_id()`: an empty or
   missing value gives `NULL` (policies match nothing: reads empty, writes
   rejected); a malformed value raises `22P02`.
+- The same statement sets `statement_timeout` and
+  `idle_in_transaction_session_timeout` (30 s) transaction-locally. Bootstrap
+  also sets them as per-database role defaults for app, authz and admin. No
+  client startup parameters are used, so poolers such as PgBouncer accept the
+  connections.
 - Before setting context, the transaction checks the pooled connection is
-  clean. A connection with leaked session-level state is destroyed and the
-  operation fails.
+  clean. If it finds leaked session-level context, it clears it on the server
+  (`set_config(name, '', false)`), commits that, destroys the client and fails
+  the operation. Clearing on the server matters behind PgBouncer, where
+  destroying the client does not close the server connection. If the clean-up
+  fails it falls back to `ROLLBACK`; the client is destroyed either way.
 - If `ROLLBACK` fails the connection is destroyed instead of being returned.
 - The `TenantDb` handle rejects statements that could end the transaction,
   change session state or roles, run DDL, or call `set_config`, and stops
@@ -66,6 +74,21 @@ tenant-scoped relations therefore use composite keys: `PRIMARY KEY (tenant_id,
 id)` and `FOREIGN KEY (tenant_id, contact_id) REFERENCES contacts (tenant_id,
 id)`. Tested in `tests/integration/tenant-isolation.test.ts`.
 
+## Request boundary order
+
+`TenantBoundary.authorize()` (verify principal, membership, permission) runs
+before the HTTP server reads the request body, and the body is read before
+`TenantBoundary.execute()` opens the transaction. Anonymous or foreign callers
+get 401/403 without their body being parsed, and slow clients cannot hold a
+database connection. Malformed percent-encoding in the path is a 400, not a 500.
+
+## Migrations
+
+`pnpm db:migrate` refuses to run when recorded history does not match the
+files: an applied migration modified (checksum) or missing, or a pending file
+numbered below the latest applied one. Each file runs in its own transaction
+under a transaction-scoped advisory lock.
+
 ## Audit
 
 `tenentis.audit_events` is append-only: no role has UPDATE/DELETE grants, and
@@ -92,6 +115,9 @@ model). Events are written in the same transaction as the change.
 
 ## Verified by
 
-`pnpm test:tenant` — see `tests/integration/`:
-`tenant-isolation`, `authorization`, `context-pooling`, `privileges`,
-`http-boundary`. These run against real PostgreSQL with the real roles.
+`pnpm test:tenant`, see `tests/integration/`: `tenant-isolation`,
+`authorization`, `context-pooling`, `privileges`, `http-boundary`,
+`migrations`, `isolation-evidence`. They run against real PostgreSQL with the
+real roles, on PostgreSQL 14 to 18 and through PgBouncer in transaction mode
+(CI jobs `gate`, `postgres-versions`, `pgbouncer`). `pnpm lint` flags the most
+common rule violations in code and migrations.

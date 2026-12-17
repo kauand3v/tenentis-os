@@ -1,42 +1,60 @@
 # Local development setup
 
-Requirements: Node.js >= 22.18, pnpm 10, and either Docker (for the bundled
-PostgreSQL 16) or any disposable PostgreSQL 16 server you control.
+Requirements: Node.js >= 22.18 with Corepack (pnpm 10.28), and Docker with
+Compose v2, or disposable PostgreSQL 14+ servers you control.
 
 ```bash
-cp .env.example .env               # replace every placeholder value
-set -a; . ./.env; set +a           # load it into your shell
-docker compose up -d postgres      # PostgreSQL 16 on 127.0.0.1:54329
+corepack enable
 pnpm install --frozen-lockfile
+pnpm env:init                      # .env with random local-only credentials (mode 600)
+set -a; . ./.env; set +a           # load it into your shell
+docker compose up -d --wait        # postgres (:54329, dev) and postgres-test (:54330, throwaway)
 
-pnpm db:bootstrap                  # roles, grants, schema (privileged, once)
+pnpm db:bootstrap                  # roles, grants, schema, role timeouts (privileged, idempotent)
 pnpm db:migrate                    # apply migrations as tenentis_migrator
 
-pnpm typecheck
-pnpm test:unit
-pnpm test:tenant                   # security gate: creates and drops its own database
+pnpm test                          # typecheck, lint, unit tests, security gate
 ```
 
-`pnpm test:tenant` needs `TENENTIS_TEST_DATABASE_ADMIN_URL` (a privileged URL
-on a disposable server). It refuses non-local hosts unless
-`TENENTIS_TEST_ALLOW_REMOTE_DB=1`. Role names are cluster-wide and bootstrap
-resets their passwords, so after running the tests re-run `pnpm db:bootstrap`
-before using the dev database, and do not run two test runs against the same
-server at once.
+The security gate (`pnpm test:tenant`) and `pnpm demo:isolation` use the
+separate `postgres-test` server through `TENENTIS_TEST_DATABASE_ADMIN_URL` and
+`TENENTIS_DEMO_DATABASE_ADMIN_URL`. Because PostgreSQL roles are cluster-wide
+and the gate resets the `tenentis_*` passwords on the server it uses, keeping it
+on its own server means your development database is never affected. Do not run
+two gates against the same server at once.
 
 ## Try the API
 
 ```bash
-pnpm dev:seed      # prints two tenant ids (acme -> alice, globex -> bob)
-pnpm dev:serve     # http://127.0.0.1:3000, uses TENENTIS_DEV_TOKENS
+pnpm dev:seed      # idempotent: tenants acme and globex, alice owns acme, bob owns globex; prints the ids
+pnpm dev:serve     # http://127.0.0.1:3000, development token verifier
 
-curl -H "authorization: Bearer <alice token>" \
-     http://127.0.0.1:3000/v1/tenants/<acme id>/contacts
-curl -XPOST -H "authorization: Bearer <alice token>" -H 'content-type: application/json' \
+TOKEN_ALICE=$(echo "$TENENTIS_DEV_TOKENS" | cut -d, -f1 | cut -d: -f1)
+curl -H "authorization: Bearer $TOKEN_ALICE" http://127.0.0.1:3000/v1/tenants/<acme id>/contacts
+curl -XPOST -H "authorization: Bearer $TOKEN_ALICE" -H 'content-type: application/json' \
      -d '{"displayName":"Ada"}' http://127.0.0.1:3000/v1/tenants/<acme id>/contacts
-curl -H "authorization: Bearer <alice token>" \
-     http://127.0.0.1:3000/v1/tenants/<globex id>/contacts      # 403
+curl -H "authorization: Bearer $TOKEN_ALICE" http://127.0.0.1:3000/v1/tenants/<globex id>/contacts   # 403
 ```
 
+Or run everything in containers, including PgBouncer: see the Docker quickstart
+in the README.
+
+## Through PgBouncer
+
+```bash
+docker compose --profile pgbouncer up -d --wait
+TENENTIS_TEST_POOLER_URL=postgres://127.0.0.1:64330 pnpm test:tenant
+```
+
+To run the host dev server through PgBouncer, change port 54329 to 64329 in
+`TENENTIS_APP_DATABASE_URL` and `TENENTIS_AUTHZ_DATABASE_URL`.
+
+## Before committing
+
+`pnpm test` must pass. `pnpm lint` reports formatting problems and security-rule
+findings with file and line; fix them, or for a deliberate exception add
+`lint-allow: <reason>` on that line. See `docs/testing.md`.
+
 The dev server uses `StaticTokenVerifier`, which refuses to start with
-`NODE_ENV=production`. Production needs a real `PrincipalVerifier` (e.g. OIDC).
+`NODE_ENV=production`. Production needs a real `PrincipalVerifier` (OIDC/JWT),
+which is not implemented.

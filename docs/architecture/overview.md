@@ -6,7 +6,7 @@ products and modules provide business behavior on top.
 
 ```mermaid
 flowchart TB
-  REQ[Request / job] --> AUTHN[PrincipalVerifier adapter<br/>(OIDC later; dev token now)]
+  REQ[Request / job] --> AUTHN[PrincipalVerifier adapter<br/>(dev token only; OIDC not implemented)]
   AUTHN -->|TrustedPrincipal| AUTHZ[MembershipAuthorizer<br/>pool: tenentis_authz]
   AUTHZ -->|AuthorizedTenantContext| PERM[Permission check<br/>role >= permission.minimumRole]
   PERM --> TX[withTenantTransaction<br/>pool: tenentis_app<br/>BEGIN + set_config(..., true)]
@@ -22,9 +22,9 @@ flowchart TB
 | Component | File(s) | Responsibility |
 |---|---|---|
 | SQL builder | `src/db/sql.ts` | `sql` tagged template; only bind parameters; guard against transaction control, session state, DDL and context changes inside tenant transactions |
-| Pools | `src/db/pools.ts` | One pool per database role, URLs only from env, `assertPoolRole` startup check |
+| Pools | `src/db/pools.ts` | One pool per database role, URLs only from env, no startup parameters (pooler compatible), `assertPoolRole` startup check |
 | Tenant transaction | `src/db/tenant-transaction.ts` | Explicit transaction, transaction-local context, leak detection, rollback, connection destruction on failure |
-| Migrations | `src/db/migrate.ts`, `db/migrations` | Ordered SQL files, per-file transaction, checksums, advisory lock, migrator-only |
+| Migrations | `src/db/migrate.ts`, `db/migrations` | Ordered SQL files, per-file transaction, checksums, history validation (modified, missing, out-of-order), transaction-scoped advisory lock, migrator-only |
 | Bootstrap | `src/db/bootstrap.ts`, `db/bootstrap` | Privileged one-time creation of roles, grants and schema |
 | Principal | `src/identity/principal.ts` | `TrustedPrincipal` (issuer + subject), `PrincipalVerifier` adapter contract |
 | Authorizer | `src/identity/authorizer.ts` | Membership lookup with the authz role; issues `AuthorizedTenantContext` |
@@ -44,9 +44,12 @@ flowchart TB
 3. `MembershipAuthorizer` (authz role) requires: subject exists and is active,
    tenant is active, membership is active. Otherwise a uniform 403.
 4. The operation's permission is checked against the membership role (403).
-5. `withTenantTransaction` opens a transaction on the app pool, verifies the
-   connection carries no leaked context, sets `tenentis.tenant_id` and
-   `tenentis.subject_id` transaction-locally, and runs the handler.
+   Steps 1 to 4 are `TenantBoundary.authorize()`; the HTTP server reads the
+   request body only after it succeeds.
+5. `TenantBoundary.execute()` calls `withTenantTransaction`, which opens a
+   transaction on the app pool, verifies the connection carries no leaked context, sets `tenentis.tenant_id`,
+   `tenentis.subject_id` and the statement and idle timeouts
+   transaction-locally, and runs the handler.
 6. RLS binds every row read or written to that tenant; column defaults fill
    `tenant_id` and `created_by`; composite FKs keep references inside the tenant.
 7. Audit events are inserted in the same transaction. COMMIT or ROLLBACK
