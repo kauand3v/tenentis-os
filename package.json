@@ -2,6 +2,7 @@
   "name": "tenentis-os",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "Reusable multi-tenant application foundation: tenant isolation, identity/membership boundaries and PostgreSQL RLS.",
   "type": "module",
   "engines": {
@@ -10,13 +11,16 @@
   "packageManager": "pnpm@10.28.0",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "node tools/lint.ts",
     "test:unit": "vitest run --project unit",
     "test:tenant": "vitest run --project tenant-security",
-    "test": "pnpm typecheck && pnpm test:unit && pnpm test:tenant",
+    "test": "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:tenant",
     "db:bootstrap": "node src/cli/bootstrap.ts",
     "db:migrate": "node src/cli/migrate.ts",
     "dev:seed": "node src/cli/seed-dev.ts",
-    "dev:serve": "node src/cli/serve.ts"
+    "dev:serve": "node src/cli/serve.ts",
+    "demo:isolation": "node src/cli/demo-isolation.ts",
+    "env:init": "node src/cli/env-init.ts"
   },
   "dependencies": {
     "pg": "8.23.1"

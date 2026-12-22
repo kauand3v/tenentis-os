@@ -43,6 +43,15 @@ BEGIN
     );
   END LOOP;
 
+  -- Server-side timeouts for the runtime roles, scoped to this database. Set
+  -- as role defaults (not client startup parameters) so they also apply
+  -- through connection poolers such as PgBouncer, which reject unknown startup
+  -- parameters. The migrator is exempt: migrations may legitimately run long.
+  FOR r IN SELECT unnest(ARRAY['tenentis_app', 'tenentis_authz', 'tenentis_admin']) AS role_name LOOP
+    EXECUTE format('ALTER ROLE %I IN DATABASE %I SET statement_timeout = %L', r.role_name, current_database(), '30s');
+    EXECUTE format('ALTER ROLE %I IN DATABASE %I SET idle_in_transaction_session_timeout = %L', r.role_name, current_database(), '30s');
+  END LOOP;
+
   -- No runtime role may be a member of another Tenentis role (no SET ROLE paths).
   FOR r IN
     SELECT g.rolname AS granted, m.rolname AS member

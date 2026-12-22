@@ -33,17 +33,23 @@ or copy code from InstallPass or any other repository.
 | Example module "contacts" | `src/modules/contacts/`, migration 0003 | Reference only, tested |
 | Request boundary + node:http API | `src/http/` | Implemented, tested |
 | Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
+| Isolation evidence demo (`pnpm demo:isolation`) | `src/demo/isolation-evidence.ts`, `src/cli/demo-isolation.ts` | Demo only, tested |
+| Local `.env` generator (`pnpm env:init`) | `src/cli/env-init.ts` | Dev only |
+| Format and security-rule linter (`pnpm lint`) | `tools/lint.ts` | Implemented, in CI |
+| Docker Compose: dev + test PostgreSQL, PgBouncer, setup, API | `docker-compose.yml`, `docker/` | Dev/CI only, tested in CI |
+| PgBouncer transaction-mode compatibility | `src/db/pools.ts`, `src/db/tenant-transaction.ts` | Tested (gate through PgBouncer 1.22 and 1.26) |
+| CI: gate, PostgreSQL 14-18, PgBouncer, Docker quickstart | `.github/workflows/tenant-security.yml` | Green on GitHub Actions |
 | OIDC adapter | — | Not implemented |
-| Workers, brokers, AI platform, frontends, Kubernetes, Terraform | empty files only | Not implemented |
+| Workers, brokers, AI platform, frontends, Kubernetes, Terraform | — | Not implemented |
 
-The ~200 empty files from the original scaffold are listed in
-`docs/repository-inventory.md`. They are placeholders, not specifications. Do
-not "fill them in" to make the repository look complete; implement a component
-only when there is a concrete need, tests, and a design note.
+The 206 empty placeholder files from the original scaffold were deleted (see
+`docs/repository-inventory.md`; they remain in git history). Do not recreate
+empty placeholders to make the repository look complete; add a component only
+when there is a concrete need, tests, and a design note.
 
 Stack (see `docs/adr/004-runtime-stack.md`): Node.js >= 22.18 running
-TypeScript directly (type stripping), pnpm, PostgreSQL 16, `pg`, Vitest. No web
-framework. Keep dependencies minimal and justify each new one.
+TypeScript directly (type stripping), pnpm, PostgreSQL 14 to 18 (16 by
+default), `pg`, Vitest. No web framework. Keep dependencies minimal and justify each new one.
 
 ## 3. Mandatory security rules
 
@@ -105,11 +111,12 @@ const boundary = new TenantBoundary({ verifier, authorizer, appPool });
 
 // requestedTenantId comes from the route, e.g. /v1/tenants/:tenantId/...
 // It is only a selector: authorize() decides whether the caller may use it.
-const result = await boundary.run(
-  { headers: req.headers, requestedTenantId: params.tenantId },
-  contactsModule.permissions.read,
-  (scope) => listContacts(scope),
-);
+const request = { headers: req.headers, requestedTenantId: params.tenantId };
+let ctx = await boundary.authorize(request, contactsModule.permissions.write);
+const body = await readBody(req);           // only after authorization, outside the transaction
+ctx = await boundary.authorize(request, contactsModule.permissions.write); // re-check: upload time is client-controlled
+const result = await boundary.execute(ctx, (scope) => createContact(scope, body));
+// boundary.run(request, permission, handler) authorizes and executes in one step when there is no body.
 ```
 
 What `withTenantTransaction` does internally (do not re-implement it):
@@ -118,9 +125,11 @@ What `withTenantTransaction` does internally (do not re-implement it):
 const client = await pool.connect();
 try {
   await client.query('BEGIN');
+  // (after checking the connection carries no leaked session context)
   await client.query(
-    "SELECT set_config('tenentis.tenant_id', $1, true), set_config('tenentis.subject_id', $2, true)",
-    [ctx.tenantId, ctx.subjectId],          // ctx issued by MembershipAuthorizer only
+    "SELECT set_config('tenentis.tenant_id', $1, true), set_config('tenentis.subject_id', $2, true), " +
+      "set_config('statement_timeout', $3, true), set_config('idle_in_transaction_session_timeout', $4, true)",
+    [ctx.tenantId, ctx.subjectId, '30s', '30s'], // ctx issued by MembershipAuthorizer only
   );
   const result = await work(scope);
   await client.query('COMMIT');
@@ -162,20 +171,23 @@ with its own membership) and run the work through `withTenantTransaction`.
 ## 4. Working in this repository
 
 ```bash
-cp .env.example .env              # then edit every value
-docker compose up -d postgres     # local PostgreSQL 16 (or use your own)
-pnpm install
+pnpm install --frozen-lockfile
+pnpm env:init                     # .env with random local-only values
 set -a; . ./.env; set +a
+docker compose up -d --wait       # dev PostgreSQL :54329, throwaway test server :54330
 pnpm db:bootstrap                 # privileged, once per database
 pnpm db:migrate                   # as tenentis_migrator
-pnpm test                         # typecheck + unit + tenant security gate
+pnpm test                         # typecheck + lint + unit + tenant security gate
 ```
 
 `pnpm test:tenant` is the **required security gate**. It runs against real
 PostgreSQL (never SQLite or mocks) using a fresh, throwaway database. Any change
 to SQL, roles, policies, the tenant transaction, authorization, the HTTP
 boundary or a module table must keep it green and add a test for the new
-behavior. CI runs it on every pull request (`.github/workflows/tenant-security.yml`).
+behavior. CI runs it on every push and pull request, on PostgreSQL 14 to 18 and
+through PgBouncer (`.github/workflows/tenant-security.yml`). `pnpm lint` must
+report 0 findings; accept a deliberate exception only with an inline
+`lint-allow: <reason>`.
 
 Adding a module: see `docs/architecture/modules.md`. In short: a migration
 following rule 7, a `defineModule(...)` declaration, operations taking a
@@ -183,9 +195,16 @@ following rule 7, a `defineModule(...)` declaration, operations taking a
 tables.
 
 Changing the schema: add a new `db/migrations/NNNN_description.sql`. Never edit
-an applied migration; the runner refuses changed checksums.
+an applied migration; the runner refuses changed checksums, missing applied
+files and new files numbered below the latest applied one.
 
 ## 5. Contribution policy
+
+Tenentis OS is proprietary (`LICENSE`). Only the copyright holder and
+collaborators working under a written agreement change this repository;
+external contributions are not accepted until a contribution and IP policy
+exists (`CONTRIBUTING.md`). Do not copy third-party code into the repository
+without checking its license.
 
 - Code, identifiers and comments in English.
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`...).

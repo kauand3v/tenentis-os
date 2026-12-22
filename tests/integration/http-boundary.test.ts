@@ -1,10 +1,11 @@
+import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantBoundary } from '../../src/http/boundary.ts';
 import { createTenentisServer } from '../../src/http/server.ts';
 import { StaticTokenVerifier } from '../../src/identity/adapters/static-token-verifier.ts';
-import { MembershipAuthorizer } from '../../src/identity/authorizer.ts';
+import { MembershipAuthorizer, type TenantAuthorizer } from '../../src/identity/authorizer.ts';
 import { createTwoTenantWorld, ISSUER, openPools, type Member, type Pools, type TwoTenantWorld } from '../support/fixtures.ts';
 
 let pools: Pools;
@@ -225,5 +226,74 @@ describe('transport hygiene', () => {
       body: { displayName: 'x', padding: 'y'.repeat(70_000) },
     });
     expect(big.status).toBe(413);
+  });
+
+  it('malformed percent-encoding in the path is a client error, not a 500', async () => {
+    const before = unexpected.length;
+    const r = await call('GET', `/v1/tenants/${world.tenantA.id}/contacts/%E0%A4%A`, { token: world.alice.token });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe('bad_request');
+    const t = await call('GET', '/v1/tenants/%ZZ/contacts', { token: world.alice.token });
+    expect(t.status).toBe(400);
+    expect(unexpected.length).toBe(before);
+  });
+
+  it('unauthenticated requests are rejected before the request body is parsed', async () => {
+    const res = await fetch(`${base}${contactsPath(world.tenantA.id)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'not json',
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('a membership revoked while the request body is still uploading is re-checked before the write', async () => {
+    const erin = await world.addMember(world.tenantA, 'member');
+    const verifier = new StaticTokenVerifier([{ token: erin.token, issuer: ISSUER, subject: erin.externalId }]);
+    // Signals when the first (pre-upload) authorization has succeeded, so the
+    // revocation deterministically lands between the two checks.
+    const inner = new MembershipAuthorizer(pools.authz);
+    let firstAuthorized!: () => void;
+    const firstAuthorization = new Promise<void>((resolve) => (firstAuthorized = resolve));
+    const authorizer: TenantAuthorizer = {
+      authorize: async (principal, tenantId) => {
+        const ctx = await inner.authorize(principal, tenantId);
+        firstAuthorized();
+        return ctx;
+      },
+    };
+    const boundary = new TenantBoundary({ verifier, authorizer, appPool: pools.app });
+    const slow = createTenentisServer({ boundary, onError: (e) => unexpected.push(e) });
+    await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    const port = (slow.address() as AddressInfo).port;
+    try {
+      const name = `trickled-${Date.now()}`;
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            path: contactsPath(world.tenantA.id),
+            headers: { authorization: `Bearer ${erin.token}`, 'content-type': 'application/json' },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on('error', reject);
+        req.write('{"displayName":');
+        // Once the first authorization has passed with the body still incomplete: revoke, then finish.
+        firstAuthorization
+          .then(() => world.provisioning.setMembershipStatus(world.tenantA.id, erin.subjectId, 'revoked'))
+          .then(() => req.end(JSON.stringify(name) + '}'), reject);
+      });
+      expect(status).toBe(403);
+      const list = await call('GET', contactsPath(world.tenantA.id), { token: world.alice.token });
+      expect(list.body.data.map((c: any) => c.display_name)).not.toContain(name);
+    } finally {
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
+    }
   });
 });

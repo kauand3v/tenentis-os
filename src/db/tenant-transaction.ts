@@ -21,9 +21,20 @@ export interface TenantScope {
   readonly db: TenantDb;
 }
 
+/** Upper bounds for one tenant transaction, applied transaction-locally (pooler safe). */
+export const TENANT_STATEMENT_TIMEOUT = '30s';
+export const TENANT_IDLE_IN_TRANSACTION_TIMEOUT = '30s';
+
 const CONTEXT_SETTING_QUERY =
   "SELECT set_config('tenentis.tenant_id', $1, true) AS tenant_id, " +
-  "set_config('tenentis.subject_id', $2, true) AS subject_id";
+  "set_config('tenentis.subject_id', $2, true) AS subject_id, " +
+  "set_config('statement_timeout', $3, true) AS statement_timeout, " +
+  "set_config('idle_in_transaction_session_timeout', $4, true) AS idle_timeout";
+
+// Session-level (is_local = false) on purpose: it overwrites leaked
+// session-level values. Empty string reads as "no context" (fail closed).
+const SCRUB_SESSION_CONTEXT_QUERY =
+  "SELECT set_config('tenentis.tenant_id', '', false), set_config('tenentis.subject_id', '', false)"; // lint-allow: scrubs leaked session state
 
 const LEAK_CHECK_QUERY =
   "SELECT NULLIF(current_setting('tenentis.tenant_id', true), '') AS tenant_id, " +
@@ -38,8 +49,10 @@ const LEAK_CHECK_QUERY =
  *  - Context is set after BEGIN and therefore disappears at COMMIT/ROLLBACK;
  *    nothing persists on the pooled connection.
  *  - Before setting context, the connection is checked for leaked tenant
- *    state (e.g. someone ran a session-level SET). A dirty connection is
- *    destroyed instead of being reused, and the operation fails.
+ *    state (e.g. someone ran a session-level SET). On a dirty connection the
+ *    operation fails, the leaked values are scrubbed on the server connection
+ *    (so a transaction-mode pooler does not hand them to the next client), and
+ *    the client connection is destroyed instead of being reused.
  *  - Any error rolls back. If ROLLBACK itself fails, the connection is
  *    destroyed rather than returned to the pool.
  *  - The TenantDb handle is invalid once the transaction ends.
@@ -75,6 +88,8 @@ export async function withTenantTransaction<T>(
     const set = await client.query<{ tenant_id: string; subject_id: string }>(CONTEXT_SETTING_QUERY, [
       ctx.tenantId,
       ctx.subjectId,
+      TENANT_STATEMENT_TIMEOUT,
+      TENANT_IDLE_IN_TRANSACTION_TIMEOUT,
     ]);
     if (set.rows[0]?.tenant_id !== ctx.tenantId || set.rows[0]?.subject_id !== ctx.subjectId) {
       throw new TenantContextError('failed to establish tenant context');
@@ -86,11 +101,29 @@ export async function withTenantTransaction<T>(
     return result;
   } catch (error) {
     open = false;
-    if (error instanceof LeakedContextError) destroyConnection = true;
-    try {
-      await client.query('ROLLBACK');
-    } catch {
+    let ended = false;
+    if (error instanceof LeakedContextError) {
       destroyConnection = true;
+      // Behind a transaction-mode pooler (PgBouncer) destroying our client
+      // does NOT close the server connection: the leaked session state would
+      // be handed to the next client, which would fail closed again and again.
+      // So scrub the session-level values on THIS server connection (we are
+      // still inside its transaction) and COMMIT so the scrub persists. No
+      // tenant work has run in this transaction. The operation still fails.
+      try {
+        await client.query(SCRUB_SESSION_CONTEXT_QUERY);
+        await client.query('COMMIT');
+        ended = true;
+      } catch {
+        // fall through to ROLLBACK; the connection is destroyed regardless
+      }
+    }
+    if (!ended) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        destroyConnection = true;
+      }
     }
     throw error;
   } finally {

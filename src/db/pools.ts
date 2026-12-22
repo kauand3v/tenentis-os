@@ -36,6 +36,8 @@ export interface PoolOptions {
   readonly connectionString: string;
   readonly max?: number;
   readonly applicationName?: string;
+  /** Called when an idle pooled connection fails (network drop, server restart). */
+  readonly onIdleClientError?: (error: Error) => void;
 }
 
 export function createPool(role: DatabaseRole, options: PoolOptions): pg.Pool {
@@ -43,12 +45,15 @@ export function createPool(role: DatabaseRole, options: PoolOptions): pg.Pool {
     connectionString: options.connectionString,
     max: options.max ?? 10,
     application_name: options.applicationName ?? `tenentis-${role}`,
-    // A transaction must never sit idle holding tenant context and locks.
-    idle_in_transaction_session_timeout: 30_000,
-    statement_timeout: 30_000,
+    // No statement_timeout / idle_in_transaction_session_timeout startup
+    // parameters: connection poolers such as PgBouncer reject unknown startup
+    // parameters. Timeouts are enforced instead by role defaults set in
+    // db/bootstrap (all connection paths) and, for tenant work, transaction-
+    // locally by withTenantTransaction.
   });
-  // Errors on idle clients must not crash the process; the client is removed.
-  pool.on('error', () => {});
+  // Errors on idle clients must not crash the process; pg removes the client.
+  // Report them if the caller asked to (e.g. to a logger).
+  pool.on('error', (error) => options.onIdleClientError?.(error));
   return pool;
 }
 

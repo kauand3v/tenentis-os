@@ -1,27 +1,134 @@
-# Local development and test database for Tenentis OS.
+# Local development and test infrastructure for Tenentis OS.
 #
-# Only PostgreSQL is defined: it is the only service the current
-# implementation uses. Brokers, caches and vector stores from the original
-# design are not implemented and are intentionally not started here.
+#   docker compose up -d                       postgres (dev, :54329) + postgres-test (:54330, tmpfs)
+#   docker compose --profile pgbouncer up -d   + PgBouncer (transaction pooling) for both servers
+#   docker compose --profile app up -d         + one-shot setup (bootstrap, migrate, seed) and the reference API
 #
-# The superuser password is required from the environment (see .env.example);
-# there is no default. The port is bound to 127.0.0.1 only.
+# Every password comes from .env (`pnpm env:init` generates one); there are no
+# defaults. Ports are bound to 127.0.0.1 only. Nothing here is a production
+# deployment: the API runs the development token verifier.
+#
+# Images: official postgres (Docker Hub), edoburu/pgbouncer, node (Docker Hub).
+
+x-pg-env: &pg-env
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: ${TENENTIS_PG_SUPERUSER_PASSWORD:?set TENENTIS_PG_SUPERUSER_PASSWORD (run pnpm env:init)}
+
+x-pg-health: &pg-health
+  test: ["CMD-SHELL", "pg_isready -U postgres"]
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
+x-pgbouncer: &pgbouncer
+  image: edoburu/pgbouncer:v1.26.1-p0
+  entrypoint: ["/bin/sh", "/tenentis/entrypoint.sh"]
+  volumes:
+    - ./docker/pgbouncer/entrypoint.sh:/tenentis/entrypoint.sh:ro
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${TENENTIS_PG_SUPERUSER_PASSWORD:?set TENENTIS_PG_SUPERUSER_PASSWORD (see .env.example)}
+      <<: *pg-env
       POSTGRES_DB: tenentis_dev
     ports:
       - "127.0.0.1:${TENENTIS_PG_PORT:-54329}:5432"
     volumes:
       - tenentis-pg:/var/lib/postgresql/data
+    healthcheck: *pg-health
+
+  # Throwaway server for `pnpm test:tenant` and `pnpm demo:isolation`. The
+  # gate bootstraps cluster-wide roles with random passwords; keeping it on a
+  # separate server means it never resets the dev database's role passwords.
+  postgres-test:
+    image: postgres:16-alpine
+    environment:
+      <<: *pg-env
+    ports:
+      - "127.0.0.1:${TENENTIS_PG_TEST_PORT:-54330}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck: *pg-health
+
+  pgbouncer:
+    <<: *pgbouncer
+    profiles: ["pgbouncer"]
+    environment:
+      PGBOUNCER_UPSTREAM_HOST: postgres
+      PGBOUNCER_AUTH_PASSWORD: ${TENENTIS_PG_SUPERUSER_PASSWORD}
+    ports:
+      - "127.0.0.1:${TENENTIS_PGBOUNCER_PORT:-64329}:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  pgbouncer-test:
+    <<: *pgbouncer
+    profiles: ["pgbouncer"]
+    environment:
+      PGBOUNCER_UPSTREAM_HOST: postgres-test
+      PGBOUNCER_AUTH_PASSWORD: ${TENENTIS_PG_SUPERUSER_PASSWORD}
+    ports:
+      - "127.0.0.1:64330:6432"
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+
+  # One-shot: privileged bootstrap, migrations, idempotent dev seed. It is the
+  # only container that receives the superuser URL.
+  setup:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      secrets: [extra_ca]
+    command: ["sh", "-c", "node src/cli/bootstrap.ts && node src/cli/migrate.ts && node src/cli/seed-dev.ts"]
+    environment:
+      TENENTIS_BOOTSTRAP_DATABASE_URL: postgres://postgres:${TENENTIS_PG_SUPERUSER_PASSWORD}@postgres:5432/tenentis_dev
+      TENENTIS_MIGRATOR_PASSWORD: ${TENENTIS_MIGRATOR_PASSWORD:?set TENENTIS_MIGRATOR_PASSWORD}
+      TENENTIS_APP_PASSWORD: ${TENENTIS_APP_PASSWORD:?set TENENTIS_APP_PASSWORD}
+      TENENTIS_AUTHZ_PASSWORD: ${TENENTIS_AUTHZ_PASSWORD:?set TENENTIS_AUTHZ_PASSWORD}
+      TENENTIS_ADMIN_PASSWORD: ${TENENTIS_ADMIN_PASSWORD:?set TENENTIS_ADMIN_PASSWORD}
+      TENENTIS_MIGRATOR_DATABASE_URL: postgres://tenentis_migrator:${TENENTIS_MIGRATOR_PASSWORD}@postgres:5432/tenentis_dev
+      TENENTIS_ADMIN_DATABASE_URL: postgres://tenentis_admin:${TENENTIS_ADMIN_PASSWORD}@postgres:5432/tenentis_dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Reference HTTP API (development token verifier). Receives only the app and
+  # authz URLs. Set TENENTIS_API_DB_HOST=pgbouncer and TENENTIS_API_DB_PORT=6432
+  # (with --profile pgbouncer) to run it through PgBouncer.
+  api:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      secrets: [extra_ca]
+    command: ["node", "src/cli/serve.ts"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      TENENTIS_APP_DATABASE_URL: postgres://tenentis_app:${TENENTIS_APP_PASSWORD}@${TENENTIS_API_DB_HOST:-postgres}:${TENENTIS_API_DB_PORT:-5432}/tenentis_dev
+      TENENTIS_AUTHZ_DATABASE_URL: postgres://tenentis_authz:${TENENTIS_AUTHZ_PASSWORD}@${TENENTIS_API_DB_HOST:-postgres}:${TENENTIS_API_DB_PORT:-5432}/tenentis_dev
+      TENENTIS_DEV_TOKENS: ${TENENTIS_DEV_TOKENS:?set TENENTIS_DEV_TOKENS}
+    ports:
+      - "127.0.0.1:${TENENTIS_API_PORT:-3000}:3000"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d tenentis_dev"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 2s
       timeout: 3s
       retries: 30
+    depends_on:
+      setup:
+        condition: service_completed_successfully
 
 volumes:
   tenentis-pg:
+
+secrets:
+  # Optional CA bundle for TLS-intercepting proxies during the image build. The
+  # default is an empty file inside the project; newer Compose/Bake versions refuse
+  # files outside the project directory, so copy your CA to docker/extra-ca.local.pem.
+  extra_ca:
+    file: ${TENENTIS_EXTRA_CA_FILE:-./docker/no-extra-ca.pem}
