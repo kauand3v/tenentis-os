@@ -80,7 +80,10 @@ id)`. Tested in `tests/integration/tenant-isolation.test.ts`.
 before the HTTP server reads the request body, and the body is read before
 `TenantBoundary.execute()` opens the transaction. Anonymous or foreign callers
 get 401/403 without their body being parsed, and slow clients cannot hold a
-database connection. Malformed percent-encoding in the path is a 400, not a 500.
+database connection. Requests with a body are authorized a second time after
+the body arrives, so a client cannot trickle an upload across a membership
+revocation, role downgrade or tenant suspension and then write with the old
+authorization (test in `http-boundary`). Malformed percent-encoding in the path is a 400, not a 500.
 
 ## Migrations
 

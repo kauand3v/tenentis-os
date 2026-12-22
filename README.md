@@ -161,6 +161,8 @@ sequenceDiagram
   Z-->>B: AuthorizedTenantContext(tenant, subject, role) or 403
   B->>B: role >= permission.minimumRole, else 403
   H->>H: read and parse the body (only now, outside any transaction)
+  H->>B: authorize again (the upload time was client-controlled)
+  B-->>H: fresh AuthorizedTenantContext or 401/403
   H->>X: execute(ctx, handler)
   X->>P: BEGIN, leak check, set_config(tenant, subject, timeouts, local)
   X->>P: module SQL (RLS binds every row to the tenant), audit insert
@@ -172,7 +174,10 @@ sequenceDiagram
 Two ordering choices matter: authentication and authorization run **before**
 the body is read, so anonymous or foreign callers are rejected without their
 input being parsed, and the body is read **outside** the database transaction,
-so a slow client cannot hold a connection open.
+so a slow client cannot hold a connection open. Because the client controls how
+long the upload takes, requests with a body are **authorized again** after it
+arrives, so a membership revoked or a role downgraded during a slow upload is
+not acted on (tested).
 
 ### Authentication and authorization flow
 

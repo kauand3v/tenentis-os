@@ -139,8 +139,12 @@ function asObject(body: unknown): Record<string, unknown> {
   return body as Record<string, unknown>;
 }
 
+function hasBody(req: IncomingMessage): boolean {
+  return req.method !== 'GET' && req.method !== 'DELETE';
+}
+
 async function readJson(req: IncomingMessage): Promise<unknown> {
-  if (req.method === 'GET' || req.method === 'DELETE') return undefined;
+  if (!hasBody(req)) return undefined;
   const type = req.headers['content-type'] ?? '';
   if (!/^application\/json(;|$)/i.test(type)) throw new TenentisError('unsupported_media_type', 415, 'expected application/json');
   const chunks: Buffer[] = [];
@@ -202,8 +206,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, options: Server
     // Authenticate and authorize first, so anonymous or foreign callers get
     // 401/403 without their body being read; then read the body OUTSIDE the
     // database transaction, so a slow client cannot hold a connection open.
-    const ctx = await options.boundary.authorize({ headers: req.headers, requestedTenantId: params.tenantId! }, r.permission);
+    // The client controls how long the upload takes, so a request with a body
+    // is authorized again after it arrives: a membership revoked, a role
+    // downgraded or a tenant suspended meanwhile is not acted on.
+    const tenantRequest = { headers: req.headers, requestedTenantId: params.tenantId! };
+    let ctx = await options.boundary.authorize(tenantRequest, r.permission);
     const body = await readJson(req);
+    if (hasBody(req)) ctx = await options.boundary.authorize(tenantRequest, r.permission);
     const result = await options.boundary.execute(ctx, (scope) => r.handler(scope, { params, query: url.searchParams, body }));
     send(res, result.status, result.body);
   } catch (error) {

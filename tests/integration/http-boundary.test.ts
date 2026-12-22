@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -244,5 +245,45 @@ describe('transport hygiene', () => {
       body: 'not json',
     });
     expect(res.status).toBe(401);
+  });
+
+  it('a membership revoked while the request body is still uploading is re-checked before the write', async () => {
+    const erin = await world.addMember(world.tenantA, 'member');
+    const verifier = new StaticTokenVerifier([{ token: erin.token, issuer: ISSUER, subject: erin.externalId }]);
+    const boundary = new TenantBoundary({ verifier, authorizer: new MembershipAuthorizer(pools.authz), appPool: pools.app });
+    const slow = createTenentisServer({ boundary, onError: (e) => unexpected.push(e) });
+    await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    const port = (slow.address() as AddressInfo).port;
+    try {
+      const name = `trickled-${Date.now()}`;
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            path: contactsPath(world.tenantA.id),
+            headers: { authorization: `Bearer ${erin.token}`, 'content-type': 'application/json' },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on('error', reject);
+        req.write('{"displayName":');
+        // The first authorization has passed while the body is incomplete; revoke, then finish.
+        setTimeout(() => {
+          world.provisioning
+            .setMembershipStatus(world.tenantA.id, erin.subjectId, 'revoked')
+            .then(() => req.end(JSON.stringify(name) + '}'), reject);
+        }, 300);
+      });
+      expect(status).toBe(403);
+      const list = await call('GET', contactsPath(world.tenantA.id), { token: world.alice.token });
+      expect(list.body.data.map((c: any) => c.display_name)).not.toContain(name);
+    } finally {
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
+    }
   });
 });

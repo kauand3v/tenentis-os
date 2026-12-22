@@ -12,7 +12,8 @@ uses the development token verifier and is not a production API.
 - Authentication: `Authorization: Bearer <token>`. With the bundled
   `StaticTokenVerifier`, tokens come from `TENENTIS_DEV_TOKENS`.
 - Request bodies: `content-type: application/json`, a JSON object, at most
-  64 KiB. Bodies are read only after authentication and authorization.
+  64 KiB. Bodies are read only after authentication and authorization, and the
+  request is authorized again once the body has arrived.
 - Responses: JSON, `cache-control: no-store`, `x-content-type-options: nosniff`.
   Successful responses wrap results in `{"data": ...}`; `204` has no body.
 
@@ -101,5 +102,6 @@ In the dev seed, alice is the `owner` of acme and bob the `owner` of globex.
 ```ts
 const ctx = await boundary.authorize({ headers: req.headers, requestedTenantId: req.params.tenantId }, permission);
 const body = await readBody(req);                       // after authorization, outside the transaction
-const result = await boundary.execute(ctx, (scope) => handler(scope, body));
+const fresh = await boundary.authorize({ headers: req.headers, requestedTenantId: req.params.tenantId }, permission);
+const result = await boundary.execute(fresh, (scope) => handler(scope, body));   // never act on a pre-upload ctx
 ```

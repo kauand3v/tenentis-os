@@ -45,7 +45,8 @@ flowchart TB
    tenant is active, membership is active. Otherwise a uniform 403.
 4. The operation's permission is checked against the membership role (403).
    Steps 1 to 4 are `TenantBoundary.authorize()`; the HTTP server reads the
-   request body only after it succeeds.
+   request body only after it succeeds, then runs `authorize()` again for
+   requests with a body, because the upload time is client-controlled.
 5. `TenantBoundary.execute()` calls `withTenantTransaction`, which opens a
    transaction on the app pool, verifies the connection carries no leaked context, sets `tenentis.tenant_id`,
    `tenentis.subject_id` and the statement and idle timeouts

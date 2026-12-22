@@ -111,13 +111,12 @@ const boundary = new TenantBoundary({ verifier, authorizer, appPool });
 
 // requestedTenantId comes from the route, e.g. /v1/tenants/:tenantId/...
 // It is only a selector: authorize() decides whether the caller may use it.
-const ctx = await boundary.authorize(
-  { headers: req.headers, requestedTenantId: params.tenantId },
-  contactsModule.permissions.read,
-);
+const request = { headers: req.headers, requestedTenantId: params.tenantId };
+let ctx = await boundary.authorize(request, contactsModule.permissions.write);
 const body = await readBody(req);           // only after authorization, outside the transaction
-const result = await boundary.execute(ctx, (scope) => listContacts(scope));
-// boundary.run(request, permission, handler) does both when there is no body.
+ctx = await boundary.authorize(request, contactsModule.permissions.write); // re-check: upload time is client-controlled
+const result = await boundary.execute(ctx, (scope) => createContact(scope, body));
+// boundary.run(request, permission, handler) authorizes and executes in one step when there is no body.
 ```
 
 What `withTenantTransaction` does internally (do not re-implement it):
