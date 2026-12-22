@@ -32,5 +32,5 @@ platform it enforces isolation in the database.
   the tests and docs; no runtime dependency on K3V).
 - No production authentication adapter; no deployment story (irrelevant for the
   assessment offer, relevant for a foundation license).
-- No license file in the repository today; must be decided before source is sold.
+- The repository is proprietary (All Rights Reserved); terms for selling source must be defined before a source sale.
 - Free alternatives are "good enough" for teams without a trigger.

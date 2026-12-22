@@ -13,7 +13,7 @@ for price ranges (hypotheses).
 | Assessment checklist (what is inspected) | Below | Review |
 | Proposal template (1 page, PT-BR + EN) | Not done | Write from `commercial-offer.md` |
 | Simple service agreement: scope, price, confidentiality, no production data, IP of delivered code to the customer, liability cap | Not done | **Lawyer review recommended** |
-| Decision on Tenentis license (at least: what the customer may reuse) | Not done | Owner decision |
+| Decision on Tenentis license (at least: what the customer may reuse) | Done: proprietary, All Rights Reserved; reuse rights go in the customer agreement (`docs/licensing.md`) | Customer agreement still needs legal review |
 | Invoice capability in BRL (and USD if needed) | Unknown | Owner (K3V Labs entity/MEI/etc.) |
 | Synthetic-data-only and access policy text | In offer | Include in agreement |
 

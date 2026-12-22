@@ -2,6 +2,7 @@
   "name": "tenentis-os",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "Reusable multi-tenant application foundation: tenant isolation, identity/membership boundaries and PostgreSQL RLS.",
   "type": "module",
   "engines": {

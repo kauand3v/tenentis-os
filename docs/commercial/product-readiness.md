@@ -15,7 +15,7 @@ Assessed 2026-12-17 on branch `commercial/tenentis-first-offer` (base `main` at
 | Failure messages | Clear for missing env vars and wrong roles. The demo CLI adds messages for no server, old PostgreSQL, remote host. |
 | Sample application | Reference `contacts` module + node:http API. Adequate for demo; not representative of a customer's ORM. |
 | Lint / format / build scripts | **None exist** (no ESLint/Prettier config, no build step by design: Node type stripping). Baseline could only run typecheck + tests. |
-| License | **No LICENSE file.** README says terms are not finalized. Blocks any source sale. |
+| License | Proprietary, All Rights Reserved (`LICENSE`). Any use needs a written agreement; a source sale needs its own license terms (legal review). |
 
 ## Tenant security demonstration
 

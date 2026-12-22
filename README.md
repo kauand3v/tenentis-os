@@ -15,13 +15,14 @@ of it.
 ![PgBouncer transaction mode tested](https://img.shields.io/badge/PgBouncer-transaction%20mode%20tested-555555)
 ![Runtime dependencies: 1](https://img.shields.io/badge/runtime%20deps-1%20(pg)-blue)
 ![Status: pre-production](https://img.shields.io/badge/status-pre--production-orange)
-![License: not chosen](https://img.shields.io/badge/license-not%20yet%20chosen-lightgrey)
+![License: proprietary](https://img.shields.io/badge/license-proprietary%20(all%20rights%20reserved)-lightgrey)
 
 > **Status.** The tenant-isolation core is implemented and verified by an
 > automated security gate on real PostgreSQL (14 through 18, direct and through
 > PgBouncer). It is **not production-ready**: there is no production
-> authentication adapter (OIDC/JWT), no observability, no deployment
-> configuration and no license yet. See [Maturity](#maturity) for the exact line.
+> authentication adapter (OIDC/JWT), no observability and no deployment
+> configuration. The code is proprietary (see [License](#license)). See
+> [Maturity](#maturity) for the exact line.
 
 ---
 
@@ -657,7 +658,7 @@ Checklist and open questions: [docs/deployment.md](docs/deployment.md).
 | Production authentication (OIDC/JWT) | Not implemented | only the dev verifier exists |
 | Observability, rate limiting, deployment, backups | Not implemented | |
 | Workers, brokers, AI features, frontends | Not implemented | out of scope until a consumer needs them |
-| License | Not chosen | see [License](#license) |
+| License | Proprietary, All Rights Reserved | `LICENSE`; pilot terms need legal review |
 
 **Known limitations:** a compromised app process can select any tenant (see the
 threat model); the statement guard is a text check, not a sandbox; the dev
@@ -683,11 +684,17 @@ cursor (only `limit`); there are no performance benchmarks.
 
 Ordered by what blocks real use, not by size:
 
-1. Choose a license.
-2. A production `PrincipalVerifier` (OIDC/JWT) behind the existing interface.
-3. Structured logging and basic metrics at the boundary.
-5. Extension field schema versioning.
-6. A deployment reference, validated end to end, before it is documented as supported.
+Production-readiness milestones (none of them is done):
+
+1. A production `PrincipalVerifier` (OIDC/JWT) behind the existing interface.
+2. Structured logging and basic metrics at the boundary.
+3. A deployment reference, validated end to end, before it is documented as supported.
+
+Then:
+
+4. Extension field schema versioning.
+5. A customer agreement for the first B2B pilot, reviewed by counsel (see
+   [docs/licensing.md](docs/licensing.md)); revisit licensing after 2 to 3 paid pilots.
 
 Workers, brokers, AI features and frontends stay out of scope until a consumer
 needs them and they can be built with the same isolation tests.
@@ -710,7 +717,7 @@ needs them and they can be built with the same isolation tests.
 | [docs/pgbouncer.md](docs/pgbouncer.md) | pooler requirements and verification |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | common failures |
 | [docs/deployment.md](docs/deployment.md) | what a deployment still needs |
-| [docs/licensing.md](docs/licensing.md) | license options (decision pending) |
+| [docs/licensing.md](docs/licensing.md) | proprietary license decision, pilot agreement requirements, when to revisit |
 | [docs/adr/](docs/adr/) | decision records |
 | [docs/repository-inventory.md](docs/repository-inventory.md) | history of the scaffold and its cleanup |
 | [docs/commercial/](docs/commercial/) | market research and first-offer hypotheses (not product documentation) |
@@ -719,17 +726,29 @@ needs them and they can be built with the same isolation tests.
 
 ## Contributing
 
-Keep changes small and single-purpose, with tests. Any change to SQL, roles,
-policies, the tenant transaction, authorization, the HTTP boundary or a module
-table must keep `pnpm test` green and add a test for the new behavior. Use
-Conventional Commits. Include the commands you ran and their results.
+**External contributions are not accepted at this time.** Tenentis OS is
+proprietary, and pull requests from outside will not be reviewed or merged until
+a contribution and intellectual-property policy is published. Issues for bugs
+and questions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The maintainer and authorized collaborators follow [AGENTS.md](AGENTS.md):
+small single-purpose changes with tests, Conventional Commits, and `pnpm test`
+green. Any change to SQL, roles, policies, the tenant transaction,
+authorization, the HTTP boundary or a module table needs a test for the new
+behavior.
 
 ## License
 
-**No license has been chosen yet.** Until a `LICENSE` file is added, the
-default copyright rules apply and no permission to use, modify or distribute
-the code is granted. The options and their trade-offs are described in
-[docs/licensing.md](docs/licensing.md); the decision belongs to the owner.
+**Proprietary. Copyright (c) 2026 Kauan Oliveira. All rights reserved.** The
+repository may be publicly visible, but no right to use, copy, modify,
+distribute or host the code is granted without a written agreement with the
+copyright holder. See [LICENSE](LICENSE). Third-party dependencies keep their
+own licenses.
+
+Commercial use, starting with B2B pilots, happens under a customer agreement
+that defines ownership of delivered code and the customer's rights to Tenentis
+components. Those terms are pending legal review. The licensing model will be
+revisited after 2 to 3 paid pilots; see [docs/licensing.md](docs/licensing.md).
 
 ## Author
 

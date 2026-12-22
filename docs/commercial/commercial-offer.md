@@ -97,9 +97,10 @@ background workers; (c) later, a source license of the harness for agencies.
   yet built in Tenentis.
 - Supabase projects using PostgREST/`anon` keys have a different access path;
   scope must say which path is covered.
-- No license file exists in Tenentis yet; the contract must state that
-  delivered code is the customer's and that reused Tenentis patterns are
-  licensed to them (owner decision; legal review recommended).
+- Tenentis is proprietary (All Rights Reserved, see `LICENSE`); the pilot
+  contract must define ownership of delivered code and the customer's rights
+  to reuse Tenentis components (see `docs/licensing.md`; legal review
+  required before signing).
 - Single delivery person: schedule risk.
 - No liability for incidents outside scope; contract needed (owner + lawyer).
 

@@ -14,7 +14,8 @@ supported procedure.
    `NODE_ENV=production`. A `PrincipalVerifier` for your identity provider
    (OIDC/JWT: issuer, audience, algorithm allow-list, signature, expiry,
    clock skew, key rotation) must be written and tested.
-2. **License.** No license has been chosen (see `licensing.md`).
+2. **License terms.** The code is proprietary; any deployment by a third party
+   needs a written agreement (see `licensing.md`).
 3. **Observability.** No structured logging, metrics or tracing. The server
    passes unexpected errors to an `onError` callback only.
 

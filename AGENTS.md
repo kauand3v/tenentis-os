@@ -201,6 +201,12 @@ files and new files numbered below the latest applied one.
 
 ## 5. Contribution policy
 
+Tenentis OS is proprietary (`LICENSE`). Only the copyright holder and
+collaborators working under a written agreement change this repository;
+external contributions are not accepted until a contribution and IP policy
+exists (`CONTRIBUTING.md`). Do not copy third-party code into the repository
+without checking its license.
+
 - Code, identifiers and comments in English.
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`...).
 - Small, single-concern changes with tests and the commands used to verify them.
