@@ -2,8 +2,8 @@
 
 **There is no production deployment configuration in this repository and no
 deployment has been tested.** `docker-compose.yml` and `docker/Dockerfile` are
-for local development and CI. `render.yaml` and everything under
-`infrastructure/` are empty placeholders.
+for local development and CI. The empty `render.yaml` and `infrastructure/`
+placeholders of the original scaffold were deleted.
 
 This page lists what a deployment would still need. It is a checklist, not a
 supported procedure.

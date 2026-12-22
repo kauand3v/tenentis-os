@@ -85,5 +85,21 @@ None before this milestone. Now: see the table in `AGENTS.md` section 2 and
   `src/cli/env-init.ts`, `tests/integration/migrations.test.ts`.
   `docker/no-extra-ca.pem` is intentionally empty (default for the optional
   build CA secret).
-- The empty placeholder files listed above are still untouched. Deleting them
-  remains the owner's decision.
+- The empty placeholder files listed above were left untouched in that milestone.
+
+## Update: scaffold cleanup
+
+On the owner's decision, all 206 tracked empty (0-byte) placeholder files were
+deleted in one commit: `ai-platform/` (42), `frontend/` (42),
+`infrastructure/` (37), `workers/` (19), `shared/` (15), legacy `src/` (15),
+legacy `tests/` (12), `docs/` (11: empty ADR 003, API reference, guides and a
+0-byte diagram), `scripts/` (8), `.vscode/` (2), `docker/init.sql`,
+`render.yaml`, `turbo.json`. Before deleting, every build, test, Docker and
+workflow configuration was checked: only `.dockerignore` named five of the
+directories, and those lines were removed. Typecheck, lint, the unit tests and
+the security gate passed afterwards. The files remain in git history.
+
+Kept on purpose: `docker/no-extra-ca.pem`, the empty default for the optional
+build CA secret.
+
+The sections above are a historical record of the repository before cleanup.

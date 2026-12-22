@@ -40,12 +40,12 @@ or copy code from InstallPass or any other repository.
 | PgBouncer transaction-mode compatibility | `src/db/pools.ts`, `src/db/tenant-transaction.ts` | Tested (gate through PgBouncer 1.22 and 1.26) |
 | CI: gate, PostgreSQL 14-18, PgBouncer, Docker quickstart | `.github/workflows/tenant-security.yml` | Green on GitHub Actions |
 | OIDC adapter | — | Not implemented |
-| Workers, brokers, AI platform, frontends, Kubernetes, Terraform | empty files only | Not implemented |
+| Workers, brokers, AI platform, frontends, Kubernetes, Terraform | — | Not implemented |
 
-The ~200 empty files from the original scaffold are listed in
-`docs/repository-inventory.md`. They are placeholders, not specifications. Do
-not "fill them in" to make the repository look complete; implement a component
-only when there is a concrete need, tests, and a design note.
+The 206 empty placeholder files from the original scaffold were deleted (see
+`docs/repository-inventory.md`; they remain in git history). Do not recreate
+empty placeholders to make the repository look complete; add a component only
+when there is a concrete need, tests, and a design note.
 
 Stack (see `docs/adr/004-runtime-stack.md`): Node.js >= 22.18 running
 TypeScript directly (type stripping), pnpm, PostgreSQL 14 to 18 (16 by

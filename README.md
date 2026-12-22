@@ -361,10 +361,10 @@ Decision record: [docs/adr/004-runtime-stack.md](docs/adr/004-runtime-stack.md).
 └── AGENTS.md             mandatory rules for anyone changing the code
 ```
 
-The repository also contains about 200 **empty placeholder files** from the
-original scaffold (`ai-platform/`, `frontend/`, `workers/`, `infrastructure/`,
-`shared/`, some under `docs/`, `render.yaml`, `turbo.json`). They contain no
-code or specification. See
+The 206 empty placeholder files of the original scaffold (`ai-platform/`,
+`frontend/`, `workers/`, `infrastructure/`, `shared/`, and others) were deleted;
+every file in the tree now has content, except the intentionally empty
+`docker/no-extra-ca.pem`. See
 [docs/repository-inventory.md](docs/repository-inventory.md).
 
 ---
@@ -656,7 +656,7 @@ Checklist and open questions: [docs/deployment.md](docs/deployment.md).
 | Module system | Partial | contract and one reference module; no runtime registration of migrations |
 | Production authentication (OIDC/JWT) | Not implemented | only the dev verifier exists |
 | Observability, rate limiting, deployment, backups | Not implemented | |
-| Workers, brokers, AI features, frontends | Not implemented | empty placeholder files only |
+| Workers, brokers, AI features, frontends | Not implemented | out of scope until a consumer needs them |
 | License | Not chosen | see [License](#license) |
 
 **Known limitations:** a compromised app process can select any tenant (see the
@@ -686,7 +686,6 @@ Ordered by what blocks real use, not by size:
 1. Choose a license.
 2. A production `PrincipalVerifier` (OIDC/JWT) behind the existing interface.
 3. Structured logging and basic metrics at the boundary.
-4. Decide what to do with the empty scaffold files (delete, or keep as a plan).
 5. Extension field schema versioning.
 6. A deployment reference, validated end to end, before it is documented as supported.
 
@@ -713,7 +712,7 @@ needs them and they can be built with the same isolation tests.
 | [docs/deployment.md](docs/deployment.md) | what a deployment still needs |
 | [docs/licensing.md](docs/licensing.md) | license options (decision pending) |
 | [docs/adr/](docs/adr/) | decision records |
-| [docs/repository-inventory.md](docs/repository-inventory.md) | what is real and what is placeholder |
+| [docs/repository-inventory.md](docs/repository-inventory.md) | history of the scaffold and its cleanup |
 | [docs/commercial/](docs/commercial/) | market research and first-offer hypotheses (not product documentation) |
 
 ---
