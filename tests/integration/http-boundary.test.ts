@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantBoundary } from '../../src/http/boundary.ts';
 import { createTenentisServer } from '../../src/http/server.ts';
 import { StaticTokenVerifier } from '../../src/identity/adapters/static-token-verifier.ts';
-import { MembershipAuthorizer } from '../../src/identity/authorizer.ts';
+import { MembershipAuthorizer, type TenantAuthorizer } from '../../src/identity/authorizer.ts';
 import { createTwoTenantWorld, ISSUER, openPools, type Member, type Pools, type TwoTenantWorld } from '../support/fixtures.ts';
 
 let pools: Pools;
@@ -250,7 +250,19 @@ describe('transport hygiene', () => {
   it('a membership revoked while the request body is still uploading is re-checked before the write', async () => {
     const erin = await world.addMember(world.tenantA, 'member');
     const verifier = new StaticTokenVerifier([{ token: erin.token, issuer: ISSUER, subject: erin.externalId }]);
-    const boundary = new TenantBoundary({ verifier, authorizer: new MembershipAuthorizer(pools.authz), appPool: pools.app });
+    // Signals when the first (pre-upload) authorization has succeeded, so the
+    // revocation deterministically lands between the two checks.
+    const inner = new MembershipAuthorizer(pools.authz);
+    let firstAuthorized!: () => void;
+    const firstAuthorization = new Promise<void>((resolve) => (firstAuthorized = resolve));
+    const authorizer: TenantAuthorizer = {
+      authorize: async (principal, tenantId) => {
+        const ctx = await inner.authorize(principal, tenantId);
+        firstAuthorized();
+        return ctx;
+      },
+    };
+    const boundary = new TenantBoundary({ verifier, authorizer, appPool: pools.app });
     const slow = createTenentisServer({ boundary, onError: (e) => unexpected.push(e) });
     await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
     const port = (slow.address() as AddressInfo).port;
@@ -272,12 +284,10 @@ describe('transport hygiene', () => {
         );
         req.on('error', reject);
         req.write('{"displayName":');
-        // The first authorization has passed while the body is incomplete; revoke, then finish.
-        setTimeout(() => {
-          world.provisioning
-            .setMembershipStatus(world.tenantA.id, erin.subjectId, 'revoked')
-            .then(() => req.end(JSON.stringify(name) + '}'), reject);
-        }, 300);
+        // Once the first authorization has passed with the body still incomplete: revoke, then finish.
+        firstAuthorization
+          .then(() => world.provisioning.setMembershipStatus(world.tenantA.id, erin.subjectId, 'revoked'))
+          .then(() => req.end(JSON.stringify(name) + '}'), reject);
       });
       expect(status).toBe(403);
       const list = await call('GET', contactsPath(world.tenantA.id), { token: world.alice.token });
