@@ -6,7 +6,7 @@
 #
 # Every password comes from .env (`pnpm env:init` generates one); there are no
 # defaults. Ports are bound to 127.0.0.1 only. Nothing here is a production
-# deployment: the API runs the development token verifier.
+# deployment: the API accepts development tokens unless TENENTIS_AUTH=oidc.
 #
 # Images: official postgres (Docker Hub), edoburu/pgbouncer, node (Docker Hub).
 
@@ -96,7 +96,7 @@ services:
       postgres:
         condition: service_healthy
 
-  # Reference HTTP API (development token verifier). Receives only the app and
+  # Reference HTTP API. Receives only the app and
   # authz URLs. Set TENENTIS_API_DB_HOST=pgbouncer and TENENTIS_API_DB_PORT=6432
   # (with --profile pgbouncer) to run it through PgBouncer.
   api:
@@ -112,6 +112,13 @@ services:
       TENENTIS_APP_DATABASE_URL: postgres://tenentis_app:${TENENTIS_APP_PASSWORD}@${TENENTIS_API_DB_HOST:-postgres}:${TENENTIS_API_DB_PORT:-5432}/tenentis_dev
       TENENTIS_AUTHZ_DATABASE_URL: postgres://tenentis_authz:${TENENTIS_AUTHZ_PASSWORD}@${TENENTIS_API_DB_HOST:-postgres}:${TENENTIS_API_DB_PORT:-5432}/tenentis_dev
       TENENTIS_DEV_TOKENS: ${TENENTIS_DEV_TOKENS:?set TENENTIS_DEV_TOKENS}
+      # Empty means unset. See docs/authentication.md.
+      TENENTIS_AUTH: ${TENENTIS_AUTH:-}
+      TENENTIS_OIDC_ISSUER: ${TENENTIS_OIDC_ISSUER:-}
+      TENENTIS_OIDC_AUDIENCE: ${TENENTIS_OIDC_AUDIENCE:-}
+      TENENTIS_OIDC_JWKS_URI: ${TENENTIS_OIDC_JWKS_URI:-}
+      TENENTIS_OIDC_ALGORITHMS: ${TENENTIS_OIDC_ALGORITHMS:-}
+      TENENTIS_OIDC_TOKEN_TYPE: ${TENENTIS_OIDC_TOKEN_TYPE:-}
     ports:
       - "127.0.0.1:${TENENTIS_API_PORT:-3000}:3000"
     healthcheck:

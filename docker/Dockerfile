@@ -1,6 +1,6 @@
 # Development image for the Tenentis OS CLIs and the reference API
 # (docker compose --profile app). Node runs the TypeScript sources directly
-# (type stripping); only the runtime dependency `pg` is installed.
+# (type stripping); only the runtime dependencies are installed.
 # Not a hardened production image.
 FROM node:22-alpine
 

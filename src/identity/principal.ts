@@ -58,7 +58,8 @@ export interface RequestCredentials {
 
 /**
  * Authentication adapter contract. Return null when the request carries no
- * valid credentials; never throw for "not authenticated". Adapters must not
+ * valid credentials; never throw for "not authenticated". Throw only when the
+ * credentials cannot be checked (IdentityProviderUnavailableError). Adapters must not
  * read tenant identifiers.
  */
 export interface PrincipalVerifier {

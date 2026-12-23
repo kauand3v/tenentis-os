@@ -15,7 +15,10 @@
 | `PostgreSQL 14 or newer is required` | Old server | use PostgreSQL 14 to 18 |
 | `self-signed certificate in certificate chain` during `docker compose build` | TLS-intercepting proxy | `cp <your CA bundle> docker/extra-ca.local.pem` and `export TENENTIS_EXTRA_CA_FILE=./docker/extra-ca.local.pem` |
 | `additional privileges requested: pass "--allow=fs.read=..."` | Build secret file outside the project directory | keep `TENENTIS_EXTRA_CA_FILE` inside the project (see previous row) |
-| `StaticTokenVerifier must not be used in production` | `NODE_ENV=production` with the dev server | intended; production needs a real verifier (not implemented) |
+| `StaticTokenVerifier must not be used in production` | `NODE_ENV=production` with the dev server | intended; set `TENENTIS_AUTH=oidc` (see `authentication.md`) |
+| `TENENTIS_OIDC_... is set but TENENTIS_AUTH is not "oidc"` | OIDC settings without selecting the mode | set `TENENTIS_AUTH=oidc` or unset the variable |
+| `OIDC discovery failed` or `names a different issuer` at startup | provider unreachable, or `TENENTIS_OIDC_ISSUER` differs from the published `issuer` (often a trailing slash) | copy `issuer` from the provider's discovery document exactly |
+| API returns 401 for a token from your provider | wrong `aud`, `iss`, `alg` or `typ`, expired, or an opaque or ID token | decode the token locally and compare it with `authentication.md` |
 | API returns 403 for a tenant you expect to access | No active membership, inactive tenant or subject, or the role lacks the permission | check memberships; the response is deliberately uniform, the reason is only in server logs |
 | `port is already allocated` | Another service on 54329, 54330, 64329, 64330 or 3000 | change the `TENENTIS_*_PORT` variables (64330 is fixed in compose) |
 

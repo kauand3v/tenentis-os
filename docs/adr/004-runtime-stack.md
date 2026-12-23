@@ -36,5 +36,6 @@ The decision stands. Later verification added:
   `postgres-versions`); 16 stays the default in compose and the main CI job.
 - PgBouncer in transaction mode is supported (see `docs/pgbouncer.md`). Pools
   therefore send no startup parameters.
+- `jose` was added as the second runtime dependency (ADR 005).
 - `pnpm lint` (`tools/lint.ts`, no dependency) checks formatting basics and
   tenant-security rules. A full formatter such as Prettier was not adopted.

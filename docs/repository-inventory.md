@@ -61,6 +61,7 @@ None before this milestone. Now: see the table in `AGENTS.md` section 2 and
 ### 5. Proposed future functionality (not implemented)
 
 - OIDC authentication adapter (issuer/audience/algorithm/expiry validation).
+  Since implemented, see `docs/authentication.md`.
 - Background workers with tenant context and a message broker.
 - AI/RAG integrations, frontends, Kubernetes/Terraform deployment.
 - Business modules (CRM, billing, documents, scheduling, assets).

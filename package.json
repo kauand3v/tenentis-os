@@ -23,6 +23,7 @@
     "env:init": "node src/cli/env-init.ts"
   },
   "dependencies": {
+    "jose": "6.3.1",
     "pg": "8.23.1"
   },
   "devDependencies": {

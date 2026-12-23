@@ -14,6 +14,7 @@ export {
   type RequestCredentials,
   type TrustedPrincipal,
 } from './identity/principal.ts';
+export { OidcTokenVerifier, type OidcVerifierOptions } from './identity/adapters/oidc-token-verifier.ts';
 export { MembershipAuthorizer, type TenantAuthorizer } from './identity/authorizer.ts';
 export {
   CorePermissions,

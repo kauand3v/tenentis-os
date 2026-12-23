@@ -10,10 +10,9 @@ supported procedure.
 
 ## Blocking gaps
 
-1. **Authentication.** Only `StaticTokenVerifier` exists, and it refuses
-   `NODE_ENV=production`. A `PrincipalVerifier` for your identity provider
-   (OIDC/JWT: issuer, audience, algorithm allow-list, signature, expiry,
-   clock skew, key rotation) must be written and tested.
+1. **Authentication with your provider.** `OidcTokenVerifier` is implemented but
+   tested only with local issuers. Configure it for the chosen provider and test
+   login, rejection and key rotation (see `authentication.md`).
 2. **License terms.** The code is proprietary; any deployment by a third party
    needs a written agreement (see `licensing.md`).
 3. **Observability.** No structured logging, metrics or tracing. The server

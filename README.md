@@ -13,15 +13,15 @@ of it.
 ![Node.js >= 22.18](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL 14-18 tested](https://img.shields.io/badge/PostgreSQL-14%E2%80%9318%20tested-4169E1?logo=postgresql&logoColor=white)
 ![PgBouncer transaction mode tested](https://img.shields.io/badge/PgBouncer-transaction%20mode%20tested-555555)
-![Runtime dependencies: 1](https://img.shields.io/badge/runtime%20deps-1%20(pg)-blue)
+![Runtime dependencies: 2](https://img.shields.io/badge/runtime%20deps-2%20(pg%2C%20jose)-blue)
 ![Status: pre-production](https://img.shields.io/badge/status-pre--production-orange)
 ![License: proprietary](https://img.shields.io/badge/license-proprietary%20(all%20rights%20reserved)-lightgrey)
 
 > **Status.** The tenant-isolation core is implemented and verified by an
 > automated security gate on real PostgreSQL (14 through 18, direct and through
-> PgBouncer). It is **not production-ready**: there is no production
-> authentication adapter (OIDC/JWT), no observability and no deployment
-> configuration. The code is proprietary (see [License](#license)). See
+> PgBouncer). It is **not production-ready**: there is no observability and no
+> deployment configuration, and the OIDC token verifier has not been tested with
+> a hosted identity provider. The code is proprietary (see [License](#license)). See
 > [Maturity](#maturity) for the exact line.
 
 ---
@@ -95,7 +95,7 @@ flowchart TB
   subgraph Product["Product process (e.g. the reference API)"]
     T["Transport<br/>node:http server or any framework adapter"]
     B["TenantBoundary<br/>src/http/boundary.ts"]
-    V["PrincipalVerifier adapter<br/>dev: StaticTokenVerifier<br/>prod: not implemented (OIDC)"]
+    V["PrincipalVerifier adapter<br/>OidcTokenVerifier, or<br/>StaticTokenVerifier (dev only)"]
     A["MembershipAuthorizer<br/>src/identity/authorizer.ts"]
     TX["withTenantTransaction<br/>src/db/tenant-transaction.ts"]
     M["Module operations<br/>receive a TenantScope only"]
@@ -129,6 +129,7 @@ flowchart TB
 | Bootstrap | `src/db/bootstrap.ts`, `db/bootstrap/` | Privileged, idempotent creation of roles, grants, schema and per-role timeouts |
 | Migrations | `src/db/migrate.ts`, `db/migrations/` | Ordered SQL files, checksums, history validation, advisory lock |
 | Identity | `src/identity/principal.ts`, `authorizer.ts`, `roles.ts` | `TrustedPrincipal`, `PrincipalVerifier` contract, membership authorization, roles and permissions |
+| OIDC verifier | `src/identity/adapters/oidc-token-verifier.ts` | Verifies JWT access tokens of one OpenID Connect provider (signature, algorithm, issuer, audience, expiry) |
 | Dev verifier | `src/identity/adapters/static-token-verifier.ts` | Static bearer tokens for development and tests; refuses `NODE_ENV=production` |
 | Tenancy | `src/tenancy/context.ts`, `provisioning.ts` | Unforgeable authorized context objects; tenant lifecycle, subjects and memberships (audited) |
 | Audit | `src/audit/audit.ts` | Append-only tenant and platform events |
@@ -183,10 +184,11 @@ not acted on (tested).
 
 1. **Authentication.** A `PrincipalVerifier` turns request credentials into a
    `TrustedPrincipal` (`issuer` + `subject`). Only verifiers can create one;
-   the object is branded in-process and cannot be forged from plain data. The
-   repository ships only `StaticTokenVerifier`, which is development-only and
-   throws when `NODE_ENV=production`. A production OIDC/JWT verifier is **not
-   implemented**.
+   the object is branded in-process and cannot be forged from plain data.
+   `TENENTIS_AUTH` selects `OidcTokenVerifier` (access tokens from an OpenID
+   Connect provider; the login itself happens in the client application) or the
+   default `StaticTokenVerifier`, which is development-only and throws when
+   `NODE_ENV=production`. See [docs/authentication.md](docs/authentication.md).
 2. **Tenant selection.** The tenant id comes from the route
    (`/v1/tenants/:tenantId/...`). Headers such as `X-Tenant-Id` are never read.
    The route value is only a selector.
@@ -326,7 +328,8 @@ properties that make this safe:
 | Runtime | Node.js >= 22.18 | TypeScript runs directly through Node's type stripping; there is no build step |
 | Language | TypeScript 5.9 | `pnpm typecheck` (`tsc`, strict) |
 | Database | PostgreSQL 14, 15, 16, 17, 18 | All five versions pass the security gate; compose uses 16 |
-| Driver | `pg` 8.23 | The only runtime dependency |
+| Driver | `pg` 8.23 | Runtime dependency |
+| Token verification | `jose` 6.3 | Runtime dependency; JWT and JWKS, no transitive dependencies ([ADR 005](docs/adr/005-oidc-verifier.md)) |
 | Pooler (optional) | PgBouncer 1.22 and 1.26 | Transaction mode verified |
 | Tests | Vitest 5 | Projects `unit` and `tenant-security` |
 | Package manager | pnpm 10.28 (via Corepack) | Lockfile committed |
@@ -348,7 +351,7 @@ Decision record: [docs/adr/004-runtime-stack.md](docs/adr/004-runtime-stack.md).
 │   ├── demo/             isolation evidence checks used by pnpm demo:isolation
 │   ├── extensions/       JSONB extension field definitions and validation
 │   ├── http/             TenantBoundary and the reference node:http API
-│   ├── identity/         principal, authorizer, roles, dev token verifier
+│   ├── identity/         principal, authorizer, roles, OIDC and dev token verifiers
 │   ├── modules/          module contract and the contacts reference module
 │   └── tenancy/          authorized context and provisioning
 ├── db/
@@ -415,7 +418,7 @@ the API directly against PostgreSQL. Services and ports (all bound to
 | `pgbouncer` | `pgbouncer` | 64329 | transaction pooling in front of `postgres` |
 | `pgbouncer-test` | `pgbouncer` | 64330 | transaction pooling in front of `postgres-test` |
 | `setup` | `app` | none | runs bootstrap, migrate and seed once; the only container with the superuser URL |
-| `api` | `app` | 3000 | reference API with the development token verifier |
+| `api` | `app` | 3000 | reference API (development tokens unless `TENENTIS_AUTH=oidc`) |
 
 Behind a TLS-intercepting proxy, the image build may need an extra CA bundle:
 copy it to `docker/extra-ca.local.pem` (git-ignored) and set
@@ -455,7 +458,9 @@ of them for local use. Full reference:
 | `TENENTIS_MIGRATOR_DATABASE_URL` | `db:migrate` | migrator connection |
 | `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL` | `dev:serve`, `demo:isolation` | runtime connections |
 | `TENENTIS_ADMIN_DATABASE_URL` | `dev:seed`, `demo:isolation` | provisioning connection |
+| `TENENTIS_AUTH` | `dev:serve` | `static` (default) or `oidc` |
 | `TENENTIS_DEV_TOKENS` | `dev:serve` | `token:issuer:subject` list for the dev verifier |
+| `TENENTIS_OIDC_ISSUER`, `TENENTIS_OIDC_AUDIENCE` | `dev:serve` | required with `TENENTIS_AUTH=oidc`; optional settings in [docs/authentication.md](docs/authentication.md) |
 | `PORT`, `HOST` | `dev:serve` | listen address (default `127.0.0.1:3000`) |
 | `TENENTIS_TEST_DATABASE_ADMIN_URL` | `pnpm test:tenant` | privileged URL on a disposable server |
 | `TENENTIS_TEST_POOLER_URL` | `pnpm test:tenant` | optional: run runtime roles through a pooler |
@@ -553,8 +558,8 @@ pnpm test           # all four, in that order
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| `unit` (4 files) | 81 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts |
-| `tenant-security` (7 files) | 100 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, demo evidence |
+| `unit` (6 files) | 114 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification |
+| `tenant-security` (8 files) | 108 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, OIDC identities, demo evidence |
 
 `pnpm test:tenant` needs `TENENTIS_TEST_DATABASE_ADMIN_URL` pointing at a
 **disposable** server; it creates and drops its own database and refuses
@@ -636,8 +641,8 @@ There is **no production deployment configuration** in this repository, and
 none has been tested. The compose file is for local development and CI. If you
 evaluate a deployment, the minimum before handling real data is:
 
-1. A production `PrincipalVerifier` (OIDC/JWT checking issuer, audience,
-   algorithm, signature and expiry). It does not exist yet.
+1. `TENENTIS_AUTH=oidc` configured for your identity provider and tested with
+   it ([docs/authentication.md](docs/authentication.md)).
 2. Separate credentials per role from a secret manager; the app process gets
    only the app and authz URLs.
 3. TLS to PostgreSQL, backups and tested restore, monitoring and alerting.
@@ -660,7 +665,8 @@ Checklist and open questions: [docs/deployment.md](docs/deployment.md).
 | Docker quickstart | Verified | clean clone locally and CI job |
 | Extension fields | Partial | validation and filters exist; no schema versioning or migration of existing values |
 | Module system | Partial | contract and one reference module; no runtime registration of migrations |
-| Production authentication (OIDC/JWT) | Not implemented | only the dev verifier exists |
+| OIDC access token verification | Partial | `oidc` tests against a local issuer; not tested with a hosted provider |
+| Login pages, sessions, automatic user creation | Not implemented | the client application runs the login |
 | Observability, rate limiting, deployment, backups | Not implemented | |
 | Workers, brokers, AI features, frontends | Not implemented | out of scope until a consumer needs them |
 | License | Proprietary, All Rights Reserved | `LICENSE`; pilot terms need legal review |
@@ -689,9 +695,9 @@ cursor (only `limit`); there are no performance benchmarks.
 
 Ordered by what blocks real use, not by size:
 
-Production-readiness milestones (none of them is done):
+Production-readiness milestones:
 
-1. A production `PrincipalVerifier` (OIDC/JWT) behind the existing interface.
+1. OIDC token verification: implemented; still to be validated with the chosen provider.
 2. Structured logging and basic metrics at the boundary.
 3. A deployment reference, validated end to end, before it is documented as supported.
 
@@ -717,6 +723,7 @@ needs them and they can be built with the same isolation tests.
 | [docs/architecture/multi-tenancy.md](docs/architecture/multi-tenancy.md) | schema and table pattern |
 | [docs/architecture/modules.md](docs/architecture/modules.md) | writing a module |
 | [docs/api.md](docs/api.md) | HTTP API reference |
+| [docs/authentication.md](docs/authentication.md) | OIDC setup, user provisioning, token checks and limits |
 | [docs/configuration.md](docs/configuration.md) | every environment variable |
 | [docs/testing.md](docs/testing.md) | test suites, pooled mode, version matrix |
 | [docs/pgbouncer.md](docs/pgbouncer.md) | pooler requirements and verification |

@@ -55,6 +55,6 @@ To run the host dev server through PgBouncer, change port 54329 to 64329 in
 findings with file and line; fix them, or for a deliberate exception add
 `lint-allow: <reason>` on that line. See `docs/testing.md`.
 
-The dev server uses `StaticTokenVerifier`, which refuses to start with
-`NODE_ENV=production`. Production needs a real `PrincipalVerifier` (OIDC/JWT),
-which is not implemented.
+The dev server uses `StaticTokenVerifier` by default, which refuses to start with
+`NODE_ENV=production`. To authenticate against an identity provider, see
+`docs/authentication.md`.

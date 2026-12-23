@@ -32,6 +32,7 @@ or copy code from InstallPass or any other repository.
 | Module contract | `src/modules/contract.ts` | Implemented, tested |
 | Example module "contacts" | `src/modules/contacts/`, migration 0003 | Reference only, tested |
 | Request boundary + node:http API | `src/http/` | Implemented, tested |
+| OIDC access token verifier | `src/identity/adapters/oidc-token-verifier.ts`, `verifier-from-env.ts` | Implemented, tested with a local issuer; not tested with a hosted provider |
 | Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
 | Isolation evidence demo (`pnpm demo:isolation`) | `src/demo/isolation-evidence.ts`, `src/cli/demo-isolation.ts` | Demo only, tested |
 | Local `.env` generator (`pnpm env:init`) | `src/cli/env-init.ts` | Dev only |
@@ -39,7 +40,7 @@ or copy code from InstallPass or any other repository.
 | Docker Compose: dev + test PostgreSQL, PgBouncer, setup, API | `docker-compose.yml`, `docker/` | Dev/CI only, tested in CI |
 | PgBouncer transaction-mode compatibility | `src/db/pools.ts`, `src/db/tenant-transaction.ts` | Tested (gate through PgBouncer 1.22 and 1.26) |
 | CI: gate, PostgreSQL 14-18, PgBouncer, Docker quickstart | `.github/workflows/tenant-security.yml` | Green on GitHub Actions |
-| OIDC adapter | — | Not implemented |
+| Login pages, sessions, token introspection | — | Not implemented |
 | Workers, brokers, AI platform, frontends, Kubernetes, Terraform | — | Not implemented |
 
 The 206 empty placeholder files from the original scaffold were deleted (see
@@ -49,7 +50,7 @@ when there is a concrete need, tests, and a design note.
 
 Stack (see `docs/adr/004-runtime-stack.md`): Node.js >= 22.18 running
 TypeScript directly (type stripping), pnpm, PostgreSQL 14 to 18 (16 by
-default), `pg`, Vitest. No web framework. Keep dependencies minimal and justify each new one.
+default), `pg`, `jose` (ADR 005), Vitest. No web framework. Keep dependencies minimal and justify each new one.
 
 ## 3. Mandatory security rules
 

@@ -173,7 +173,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 
 export interface ServerOptions {
   readonly boundary: TenantBoundary;
-  /** Receives unexpected errors (never sent to clients). */
+  /** Receives unexpected errors and 5xx causes (never sent to clients). */
   readonly onError?: (error: unknown) => void;
 }
 
@@ -217,6 +217,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, options: Server
     send(res, result.status, result.body);
   } catch (error) {
     if (error instanceof TenentisError) {
+      if (error.status >= 500) options.onError?.(error);
       const body: Record<string, unknown> = { error: error.code, message: error.message };
       if (error instanceof ValidationError) body.issues = error.issues;
       return send(res, error.status, body);

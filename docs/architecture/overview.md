@@ -6,7 +6,7 @@ products and modules provide business behavior on top.
 
 ```mermaid
 flowchart TB
-  REQ[Request / job] --> AUTHN[PrincipalVerifier adapter<br/>(dev token only; OIDC not implemented)]
+  REQ[Request / job] --> AUTHN[PrincipalVerifier adapter<br/>(OIDC access tokens, or dev tokens)]
   AUTHN -->|TrustedPrincipal| AUTHZ[MembershipAuthorizer<br/>pool: tenentis_authz]
   AUTHZ -->|AuthorizedTenantContext| PERM[Permission check<br/>role >= permission.minimumRole]
   PERM --> TX[withTenantTransaction<br/>pool: tenentis_app<br/>BEGIN + set_config(..., true)]
@@ -27,6 +27,7 @@ flowchart TB
 | Migrations | `src/db/migrate.ts`, `db/migrations` | Ordered SQL files, per-file transaction, checksums, history validation (modified, missing, out-of-order), transaction-scoped advisory lock, migrator-only |
 | Bootstrap | `src/db/bootstrap.ts`, `db/bootstrap` | Privileged one-time creation of roles, grants and schema |
 | Principal | `src/identity/principal.ts` | `TrustedPrincipal` (issuer + subject), `PrincipalVerifier` adapter contract |
+| Verifiers | `src/identity/adapters/` | OIDC access tokens; development tokens; selection from the environment |
 | Authorizer | `src/identity/authorizer.ts` | Membership lookup with the authz role; issues `AuthorizedTenantContext` |
 | Roles | `src/identity/roles.ts` | Ordered membership roles, permission definitions |
 | Context | `src/tenancy/context.ts` | Unforgeable (in-process) authorized context objects |
@@ -58,8 +59,8 @@ flowchart TB
 
 ## Deliberate non-goals in this milestone
 
-No web framework, no ORM, no broker, no workers, no microservices, no OIDC
-implementation, no frontends. Each can be added behind the existing interfaces
+No web framework, no ORM, no broker, no workers, no microservices, no login
+pages or sessions, no frontends. Each can be added behind the existing interfaces
 when a consumer needs it.
 
 See also: `security.md` (threat model and privilege model),
