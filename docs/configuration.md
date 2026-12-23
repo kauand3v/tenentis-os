@@ -15,7 +15,7 @@ take precedence.
 |---|---|---|
 | `pnpm db:bootstrap` | `TENENTIS_BOOTSTRAP_DATABASE_URL` (superuser) and the four role passwords | anything else |
 | `pnpm db:migrate` | `TENENTIS_MIGRATOR_DATABASE_URL` | app, authz, admin, superuser URLs |
-| API / `pnpm dev:serve` | `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL`, `TENENTIS_DEV_TOKENS` | migrator, admin, superuser URLs |
+| API / `pnpm dev:serve` | `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL`, and `TENENTIS_DEV_TOKENS` or `TENENTIS_AUTH=oidc` with `TENENTIS_OIDC_*` | migrator, admin, superuser URLs |
 | `pnpm dev:seed`, provisioning | `TENENTIS_ADMIN_DATABASE_URL` | superuser URL |
 
 At startup, `assertPoolRole` checks that each pool connects as its expected
@@ -50,11 +50,17 @@ process.
 Keep passwords URL-safe (letters, digits, `-`, `_`) because they are embedded
 in `postgres://` URLs.
 
-### Development server
+### API server
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TENENTIS_DEV_TOKENS` | required | comma-separated `token:issuer:subject`; tokens at least 24 characters |
+| `TENENTIS_AUTH` | `static` | `static` (development tokens) or `oidc` |
+| `TENENTIS_OIDC_ISSUER` | required for `oidc` | exact issuer, https |
+| `TENENTIS_OIDC_AUDIENCE` | required for `oidc` | `aud` value of this API |
+| `TENENTIS_OIDC_JWKS_URI` | from discovery | signing keys URL |
+| `TENENTIS_OIDC_ALGORITHMS` | `RS256,ES256` | accepted asymmetric algorithms |
+| `TENENTIS_OIDC_TOKEN_TYPE` | any | required `typ` header, e.g. `at+jwt` |
+| `TENENTIS_DEV_TOKENS` | required for `static` | comma-separated `token:issuer:subject`; tokens at least 24 characters |
 | `PORT` | 3000 | listen port |
 | `HOST` | 127.0.0.1 | listen address (the container uses 0.0.0.0) |
 | `NODE_ENV` | unset | `production` makes the dev verifier and `env:init` refuse to run |

@@ -12,11 +12,15 @@ pnpm test           # all of the above, in order
 
 | Project | Files | Tests | Needs |
 |---|---|---|---|
-| `unit` | `tests/unit/*.test.ts` (4) | 81 | nothing |
-| `tenant-security` | `tests/integration/*.test.ts` (7) | 100 | a disposable PostgreSQL 14+ server |
+| `unit` | `tests/unit/*.test.ts` (6) | 114 | nothing |
+| `tenant-security` | `tests/integration/*.test.ts` (8) | 108 | a disposable PostgreSQL 14+ server |
 
 Integration files: `tenant-isolation`, `authorization`, `context-pooling`,
-`privileges`, `http-boundary`, `migrations`, `isolation-evidence`.
+`privileges`, `http-boundary`, `oidc`, `migrations`, `isolation-evidence`.
+
+OIDC tests use `tests/support/oidc-issuer.ts`, a loopback issuer that serves
+discovery and JWKS over HTTP and signs tokens with real keys. No external
+provider or network access is needed.
 
 ## How the security gate gets a database
 
@@ -48,7 +52,7 @@ the pool. Assertions about backend process ids only apply in direct mode.
 
 ## PostgreSQL versions
 
-The gate passed 100/100 on PostgreSQL 14, 15, 16, 17 and 18, locally and in CI.
+The gate passes on PostgreSQL 14, 15, 16, 17 and 18, locally and in CI.
 To repeat locally against another version:
 
 ```bash

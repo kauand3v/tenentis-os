@@ -86,7 +86,7 @@ See `docs/troubleshooting.md`.
 
 ## Not included
 
-No production authentication (the bundled `StaticTokenVerifier` is
-development-only and refuses `NODE_ENV=production`; an OIDC adapter is not
-implemented), no deployment configuration, no backups or monitoring. See
+The quickstart uses `StaticTokenVerifier`, which is development-only and refuses
+`NODE_ENV=production`. To use an identity provider, see `docs/authentication.md`.
+There is no deployment configuration, no backups or monitoring. See
 `docs/deployment.md`.

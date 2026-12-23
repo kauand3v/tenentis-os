@@ -2,15 +2,16 @@
 
 The reference API (`src/http/server.ts`, started by `pnpm dev:serve` or the
 compose `api` service) exists to exercise the tenant boundary end to end. It
-uses the development token verifier and is not a production API.
+uses development tokens by default and is not a production API.
 
 ## Conventions
 
 - Base path `/v1/tenants/:tenantId/...`. The tenant id in the route is a
   selector only: access requires an active membership of the authenticated
   subject in an active tenant. Headers such as `X-Tenant-Id` are never read.
-- Authentication: `Authorization: Bearer <token>`. With the bundled
-  `StaticTokenVerifier`, tokens come from `TENENTIS_DEV_TOKENS`.
+- Authentication: `Authorization: Bearer <token>`. By default
+  tokens come from `TENENTIS_DEV_TOKENS`; with `TENENTIS_AUTH=oidc` they are access
+  tokens of your identity provider (see `authentication.md`).
 - Request bodies: `content-type: application/json`, a JSON object, at most
   64 KiB. Bodies are read only after authentication and authorization, and the
   request is authorized again once the body has arrived.
@@ -27,7 +28,7 @@ uses the development token verifier and is not a production API.
 |---|---|---|
 | 400 | `bad_request` | malformed percent-encoding in the path |
 | 400 | `invalid_tenant_context` | tenant context missing or malformed inside a transaction (defensive; not reachable through the routes) |
-| 401 | `unauthenticated` | missing or unknown credentials |
+| 401 | `unauthenticated` | missing or invalid credentials |
 | 403 | `forbidden` | tenant id not a UUID, no active membership, inactive tenant or subject, or missing permission (uniform message) |
 | 404 | `not_found` | unknown route, or a record not visible in this tenant |
 | 405 | `method_not_allowed` | known path, wrong method |
@@ -35,6 +36,7 @@ uses the development token verifier and is not a production API.
 | 415 | `unsupported_media_type` | body without `application/json` |
 | 422 | `validation_failed` | invalid input, including extension fields |
 | 500 | `internal_error` | unexpected error; details go to the server log only |
+| 503 | `identity_provider_unavailable` | the OIDC signing keys cannot be fetched |
 
 ## Endpoints
 

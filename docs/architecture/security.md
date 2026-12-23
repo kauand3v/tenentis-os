@@ -113,13 +113,16 @@ model). Events are written in the same transaction as the change.
   the primary control. The text-level statement guard in `TenantDb` is a
   safety net for honest mistakes, not a sandbox.
 - Superusers, the migrator credentials and the bootstrap process are trusted.
-- Authentication strength depends on the adapter. The bundled
+- Authentication strength depends on the adapter. `OidcTokenVerifier`
+  checks signature, algorithm, issuer, audience and expiry, and trusts the
+  configured provider completely for `sub`; a bearer token stays usable by
+  whoever holds it until it expires (see `../authentication.md`).
   `StaticTokenVerifier` is development-only and refuses `NODE_ENV=production`.
 
 ## Verified by
 
 `pnpm test:tenant`, see `tests/integration/`: `tenant-isolation`,
-`authorization`, `context-pooling`, `privileges`, `http-boundary`,
+`authorization`, `context-pooling`, `privileges`, `http-boundary`, `oidc`,
 `migrations`, `isolation-evidence`. They run against real PostgreSQL with the
 real roles, on PostgreSQL 14 to 18 and through PgBouncer in transaction mode
 (CI jobs `gate`, `postgres-versions`, `pgbouncer`). `pnpm lint` flags the most
