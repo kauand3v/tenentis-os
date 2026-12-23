@@ -32,6 +32,18 @@ export class IdentityProviderUnavailableError extends TenentisError {
 }
 
 /**
+ * PostgreSQL could not be reached before any tenant work began, so nothing was
+ * changed and the caller may try again. A connection lost later is not reported
+ * this way, because the outcome of a COMMIT may then be unknown. `cause` is for
+ * server logs only.
+ */
+export class DatabaseUnavailableError extends TenentisError {
+  constructor(cause: unknown) {
+    super('database_unavailable', 503, 'the service is temporarily unavailable', { cause });
+  }
+}
+
+/**
  * The principal may not act in the requested tenant (no membership, inactive
  * membership, suspended tenant, disabled subject, missing permission). The
  * public message is deliberately uniform so callers cannot probe which tenants

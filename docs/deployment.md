@@ -15,8 +15,9 @@ supported procedure.
    login, rejection and key rotation (see `authentication.md`).
 2. **License terms.** The code is proprietary; any deployment by a third party
    needs a written agreement (see `licensing.md`).
-3. **Observability.** No structured logging, metrics or tracing. The server
-   passes unexpected errors to an `onError` callback only.
+3. **Observability.** The server writes one JSON line per request (`onRequest`)
+   and passes unexpected errors to `onError`. No metrics, tracing or alerts.
+4. **Rate limiting.** None in the application.
 
 ## Minimum production practices
 
@@ -27,12 +28,13 @@ supported procedure.
   separate step before starting new application versions. Migrations are
   forward-only.
 - **PostgreSQL.** Version 14 to 18 (tested). TLS for client connections
-  (`sslmode=verify-full` in the URLs). Backups with a tested restore.
+  (`sslmode=verify-full` in the URLs). Backups with a tested restore
+  (see `backup-and-recovery.md`).
 - **Pooler.** If used, PgBouncer in transaction mode with `auth_query` through a
   dedicated lookup role, not the superuser (see `pgbouncer.md`).
 - **Network.** The API behind a TLS-terminating proxy; request-rate limits at the
   proxy (none in the app); database not reachable from the internet.
-- **Verification.** Run `pnpm test:tenant` against the target PostgreSQL version
+- **Verification.** Run `pnpm test:tenant` and `pnpm assurance gate` against the target PostgreSQL version
   and pooler configuration (a disposable instance of the same setup) before go-live.
 - **Process.** Run as a non-root user (the Dockerfile uses `node`), handle
   `SIGTERM` (the dev server closes and drains its pools).

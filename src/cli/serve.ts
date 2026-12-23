@@ -17,8 +17,9 @@ import { verifierFromEnv } from '../identity/adapters/verifier-from-env.ts';
 import { MembershipAuthorizer } from '../identity/authorizer.ts';
 
 const verifier = await verifierFromEnv();
-const appPool = createPool('app', { connectionString: databaseUrlFromEnv('app') });
-const authzPool = createPool('authz', { connectionString: databaseUrlFromEnv('authz'), max: 5 });
+const onIdleClientError = (error: Error): void => console.error(`idle database connection lost: ${error.message}`);
+const appPool = createPool('app', { connectionString: databaseUrlFromEnv('app'), onIdleClientError });
+const authzPool = createPool('authz', { connectionString: databaseUrlFromEnv('authz'), max: 5, onIdleClientError });
 await assertPoolRole(appPool, 'app');
 await assertPoolRole(authzPool, 'authz');
 
@@ -27,7 +28,11 @@ const boundary = new TenantBoundary({
   authorizer: new MembershipAuthorizer(authzPool),
   appPool,
 });
-const server = createTenentisServer({ boundary, onError: (e) => console.error(e) });
+const server = createTenentisServer({
+  boundary,
+  onError: (e) => console.error(e),
+  onRequest: (record) => console.log(JSON.stringify({ time: new Date().toISOString(), ...record })),
+});
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
 server.listen(port, host, () => console.log(`tenentis dev server on http://${host}:${port} (auth: ${verifier.name})`));

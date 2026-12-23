@@ -19,8 +19,8 @@ of it.
 
 > **Status.** The tenant-isolation core is implemented and verified by an
 > automated security gate on real PostgreSQL (14 through 18, direct and through
-> PgBouncer). It is **not production-ready**: there is no observability and no
-> deployment configuration, and the OIDC token verifier has not been tested with
+> PgBouncer). It is **not production-ready**: there are no metrics, no rate
+> limiting and no deployment configuration, and the OIDC token verifier has not been tested with
 > a hosted identity provider. The code is proprietary (see [License](#license)). See
 > [Maturity](#maturity) for the exact line.
 
@@ -345,6 +345,7 @@ Decision record: [docs/adr/004-runtime-stack.md](docs/adr/004-runtime-stack.md).
 ```text
 .
 ├── src/
+│   ├── assurance/        policy analyzer, attacks, pool, context, migration guard, report
 │   ├── audit/            append-only audit events
 │   ├── cli/              bootstrap, migrate, seed-dev, serve, demo-isolation, env-init
 │   ├── db/               sql builder, pools, tenant transaction, bootstrap, migrations runner
@@ -352,6 +353,7 @@ Decision record: [docs/adr/004-runtime-stack.md](docs/adr/004-runtime-stack.md).
 │   ├── extensions/       JSONB extension field definitions and validation
 │   ├── http/             TenantBoundary and the reference node:http API
 │   ├── identity/         principal, authorizer, roles, OIDC and dev token verifiers
+│   ├── jobs/             signed tenant context for background jobs
 │   ├── modules/          module contract and the contacts reference module
 │   └── tenancy/          authorized context and provisioning
 ├── db/
@@ -360,9 +362,12 @@ Decision record: [docs/adr/004-runtime-stack.md](docs/adr/004-runtime-stack.md).
 ├── tests/
 │   ├── unit/             pure logic (no database)
 │   ├── integration/      security gate on real PostgreSQL
+│   ├── assurance/        assurance tools against broken schemas
+│   ├── fixtures/         source files for the source audit
 │   └── support/          disposable database setup, fixtures
 ├── tools/lint.ts         format and security-rule linter
-├── scripts/smoke-api.sh  API smoke test for the Docker quickstart
+├── scripts/              API smoke test, local backup drill
+├── assurance.config.json what the assurance tools check
 ├── docker/               Dockerfile, PgBouncer entrypoint
 ├── docker-compose.yml    postgres, postgres-test, pgbouncer, setup, api
 ├── .github/workflows/    tenant-security CI
@@ -553,13 +558,22 @@ pnpm typecheck      # tsc, strict
 pnpm lint           # formatting and tenant-security rules (0 findings required)
 pnpm test:unit      # pure logic, no database
 pnpm test:tenant    # security gate: real PostgreSQL, fresh database per run
-pnpm test           # all four, in that order
+pnpm test:assurance # assurance tools against schemas broken on purpose
+pnpm test           # all five, in that order
+pnpm assurance gate # isolation gate with an evidence report
 ```
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| `unit` (6 files) | 114 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification |
-| `tenant-security` (8 files) | 108 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, OIDC identities, demo evidence |
+| `unit` (9 files) | 160 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification |
+| `tenant-security` (13 files) | 118 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, OIDC identities, demo evidence, request log, lost connections, database outage, stall and recovery |
+| `assurance` (4 files) | 50 | the assurance tools report schemas, roles and migrations that were broken on purpose, and stay quiet on correct ones |
+
+`pnpm assurance gate` analyzes policies, attacks two synthetic tenants, checks
+connection reuse, background jobs, migrations and source code, and writes a
+report of exactly what was tested. It fails the pipeline when a check is
+violated or incomplete. See [docs/assurance.md](docs/assurance.md) and the
+[test matrix](docs/isolation-test-matrix.md).
 
 `pnpm test:tenant` needs `TENENTIS_TEST_DATABASE_ADMIN_URL` pointing at a
 **disposable** server; it creates and drops its own database and refuses
@@ -572,9 +586,9 @@ The `tenant-security` workflow runs on every push and pull request:
 
 | Job | Runs |
 |---|---|
-| `gate` | PostgreSQL 16 service: install, typecheck, lint, unit, security gate, `demo:isolation` |
-| `postgres-versions` | security gate on PostgreSQL 14, 15, 17 and 18 |
-| `pgbouncer` | security gate with runtime roles through PgBouncer 1.26 in transaction mode |
+| `gate` | PostgreSQL 16 service: install, typecheck, lint, unit, security gate, `demo:isolation`, assurance tests, assurance gate with report |
+| `postgres-versions` | security gate and assurance tests on PostgreSQL 14, 15, 17 and 18 |
+| `pgbouncer` | security gate and assurance gate with runtime roles through PgBouncer 1.26 in transaction mode |
 | `docker-quickstart` | the Docker quickstart above on a clean runner, the smoke test, the gate and the demo |
 
 `pnpm lint` checks CRLF, final newlines, trailing whitespace and tabs, and
@@ -667,14 +681,19 @@ Checklist and open questions: [docs/deployment.md](docs/deployment.md).
 | Module system | Partial | contract and one reference module; no runtime registration of migrations |
 | OIDC access token verification | Partial | `oidc` tests against a local issuer; not tested with a hosted provider |
 | Login pages, sessions, automatic user creation | Not implemented | the client application runs the login |
-| Observability, rate limiting, deployment, backups | Not implemented | |
+| Isolation assurance tools and CI gate | Verified locally | `test:assurance`, `pnpm assurance gate`; the changed workflow has not run on GitHub yet |
+| Signed background jobs | Verified | `tenant-job` tests, gate; no replay protection |
+| Observability | Partial | one JSON log line per request; no metrics or tracing |
+| Backup and restore | Partial | logical restore rehearsed locally ([docs/backup-and-recovery.md](docs/backup-and-recovery.md)) |
+| Rate limiting, deployment | Not implemented | |
 | Workers, brokers, AI features, frontends | Not implemented | out of scope until a consumer needs them |
 | License | Proprietary, All Rights Reserved | `LICENSE`; pilot terms need legal review |
 
 **Known limitations:** a compromised app process can select any tenant (see the
 threat model); the statement guard is a text check, not a sandbox; the dev
 token verifier is not suitable for any real users; there is no pagination
-cursor (only `limit`); there are no performance benchmarks.
+cursor (only `limit`); the benchmark compares versions on one machine and says
+nothing about capacity.
 
 ---
 
@@ -698,7 +717,7 @@ Ordered by what blocks real use, not by size:
 Production-readiness milestones:
 
 1. OIDC token verification: implemented; still to be validated with the chosen provider.
-2. Structured logging and basic metrics at the boundary.
+2. Metrics and rate limits at the boundary (request logging is implemented).
 3. A deployment reference, validated end to end, before it is documented as supported.
 
 Then:
@@ -706,6 +725,8 @@ Then:
 4. Extension field schema versioning.
 5. A customer agreement for the first B2B pilot, reviewed by counsel (see
    [docs/licensing.md](docs/licensing.md)); revisit licensing after 2 to 3 paid pilots.
+
+Priorities in detail: [docs/assurance-roadmap.md](docs/assurance-roadmap.md).
 
 Workers, brokers, AI features and frontends stay out of scope until a consumer
 needs them and they can be built with the same isolation tests.
@@ -720,6 +741,12 @@ needs them and they can be built with the same isolation tests.
 | [docs/quickstart.md](docs/quickstart.md) | isolation demo and quickstart paths |
 | [docs/architecture/overview.md](docs/architecture/overview.md) | components and request lifecycle |
 | [docs/architecture/security.md](docs/architecture/security.md) | privilege model and threat model |
+| [docs/architecture/threat-model.md](docs/architecture/threat-model.md) | threats, controls, the check behind each, open risks |
+| [docs/assurance.md](docs/assurance.md) | assurance commands, report, configuration, limits |
+| [docs/isolation-test-matrix.md](docs/isolation-test-matrix.md) | what is tested, where, and what is not |
+| [docs/assurance-roadmap.md](docs/assurance-roadmap.md) | implementation priorities |
+| [docs/production-readiness.md](docs/production-readiness.md) | what is complete, partial and missing for production |
+| [docs/backup-and-recovery.md](docs/backup-and-recovery.md) | backup, restore drill, recovery order |
 | [docs/architecture/multi-tenancy.md](docs/architecture/multi-tenancy.md) | schema and table pattern |
 | [docs/architecture/modules.md](docs/architecture/modules.md) | writing a module |
 | [docs/api.md](docs/api.md) | HTTP API reference |

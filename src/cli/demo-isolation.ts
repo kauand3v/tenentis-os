@@ -27,6 +27,7 @@ import pg from 'pg';
 import { runBootstrap } from '../db/bootstrap.ts';
 import { runMigrations } from '../db/migrate.ts';
 import { ROLE_ENV } from '../db/pools.ts';
+import { connectionHost } from '../db/target-host.ts';
 import { formatEvidenceReport, runIsolationEvidence, type EvidenceReport, type EvidenceUrls } from '../demo/isolation-evidence.ts';
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]', 'postgres'];
@@ -45,14 +46,14 @@ function withDatabase(url: string, database: string, user?: string, password?: s
 }
 
 async function runDisposable(adminUrl: string): Promise<EvidenceReport> {
-  let parsed: URL;
+  let host: string;
   try {
-    parsed = new URL(adminUrl);
+    host = connectionHost(new URL(adminUrl).toString());
   } catch {
     fail('TENENTIS_DEMO_DATABASE_ADMIN_URL is not a valid postgres:// URL');
   }
-  if (!LOCAL_HOSTS.includes(parsed.hostname)) {
-    fail(`refusing to create a disposable database on non-local host "${parsed.hostname}"`);
+  if (!LOCAL_HOSTS.includes(host)) {
+    fail(`refusing to create a disposable database on non-local host "${host}"`);
   }
 
   // Identifier generated locally from hex characters only.

@@ -22,7 +22,7 @@ flowchart TB
 | Component | File(s) | Responsibility |
 |---|---|---|
 | SQL builder | `src/db/sql.ts` | `sql` tagged template; only bind parameters; guard against transaction control, session state, DDL and context changes inside tenant transactions |
-| Pools | `src/db/pools.ts` | One pool per database role, URLs only from env, no startup parameters (pooler compatible), `assertPoolRole` startup check |
+| Pools | `src/db/pools.ts` | One pool per database role, URLs only from env, no startup parameters (pooler compatible), `assertPoolRole` startup check, connection and answer time limits |
 | Tenant transaction | `src/db/tenant-transaction.ts` | Explicit transaction, transaction-local context, leak detection, rollback, connection destruction on failure |
 | Migrations | `src/db/migrate.ts`, `db/migrations` | Ordered SQL files, per-file transaction, checksums, history validation (modified, missing, out-of-order), transaction-scoped advisory lock, migrator-only |
 | Bootstrap | `src/db/bootstrap.ts`, `db/bootstrap` | Privileged one-time creation of roles, grants and schema |

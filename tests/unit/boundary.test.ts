@@ -26,7 +26,7 @@ function fakePool(opts: { leaked?: boolean; failOn?: RegExp } = {}) {
         return { rows: [opts.leaked ? { tenant_id: T, subject_id: null } : { tenant_id: null, subject_id: null }] };
       }
       if (text.includes('set_config')) return { rows: [{ tenant_id: values?.[0], subject_id: values?.[1] }] };
-      return { rows: [] };
+      return { rows: [], command: text }; // PostgreSQL confirms COMMIT by name
     }),
     release,
   };

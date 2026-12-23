@@ -1,6 +1,7 @@
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
-import { TenantContextError } from '../errors.ts';
+import { DatabaseUnavailableError, TenantContextError, TenentisError } from '../errors.ts';
 import { assertAuthorizedContext, type AuthorizedTenantContext } from '../tenancy/context.ts';
+import { isConnectionFailure } from './pools.ts';
 import { assertTenantSafeStatement, type SqlQuery } from './sql.ts';
 
 /**
@@ -55,6 +56,10 @@ const LEAK_CHECK_QUERY =
  *    the client connection is destroyed instead of being reused.
  *  - Any error rolls back. If ROLLBACK itself fails, the connection is
  *    destroyed rather than returned to the pool.
+ *  - It never retries. DatabaseUnavailableError means that `work` never started,
+ *    so a retry is safe. After any other lost connection the caller must not
+ *    assume either outcome: the connection may have died during COMMIT.
+ *  - It resolves only if PostgreSQL really committed.
  *  - The TenantDb handle is invalid once the transaction ends.
  */
 export async function withTenantTransaction<T>(
@@ -64,7 +69,10 @@ export async function withTenantTransaction<T>(
 ): Promise<T> {
   assertAuthorizedContext(ctx);
 
-  const client = await pool.connect();
+  const client = await pool.connect().catch((error: unknown) => {
+    throw new DatabaseUnavailableError(error);
+  });
+  let started = false;
   let destroyConnection = false;
   let open = true;
 
@@ -95,9 +103,15 @@ export async function withTenantTransaction<T>(
       throw new TenantContextError('failed to establish tenant context');
     }
 
+    started = true;
     const result = await work(Object.freeze({ tenantId: ctx.tenantId, subjectId: ctx.subjectId, role: ctx.role, db }));
     open = false;
-    await client.query('COMMIT');
+    // After a failed statement PostgreSQL answers COMMIT with ROLLBACK and no
+    // error. If `work` caught that failure, its result must not look saved.
+    const end = await client.query('COMMIT');
+    if (end.command !== 'COMMIT') {
+      throw new Error('tenant transaction was rolled back: a statement failed and its error was ignored');
+    }
     return result;
   } catch (error) {
     open = false;
@@ -125,6 +139,7 @@ export async function withTenantTransaction<T>(
         destroyConnection = true;
       }
     }
+    if (!started && !(error instanceof TenentisError) && isConnectionFailure(error)) throw new DatabaseUnavailableError(error);
     throw error;
   } finally {
     open = false;

@@ -35,6 +35,10 @@ or copy code from InstallPass or any other repository.
 | OIDC access token verifier | `src/identity/adapters/oidc-token-verifier.ts`, `verifier-from-env.ts` | Implemented, tested with a local issuer; not tested with a hosted provider |
 | Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
 | Isolation evidence demo (`pnpm demo:isolation`) | `src/demo/isolation-evidence.ts`, `src/cli/demo-isolation.ts` | Demo only, tested |
+| Isolation assurance tools (`pnpm assurance`) | `src/assurance/`, `src/cli/assurance.ts`, `assurance.config.json` | Tested locally; changed workflow not yet run on GitHub |
+| Signed background jobs | `src/jobs/tenant-job.ts` | Implemented, tested; no replay protection |
+| Request log (one JSON line per request) | `src/http/server.ts`, `src/cli/serve.ts` | Implemented, tested; no metrics |
+| Backup and restore drill | `scripts/backup-drill.sh` | Local only, tested by hand |
 | Local `.env` generator (`pnpm env:init`) | `src/cli/env-init.ts` | Dev only |
 | Format and security-rule linter (`pnpm lint`) | `tools/lint.ts` | Implemented, in CI |
 | Docker Compose: dev + test PostgreSQL, PgBouncer, setup, API | `docker-compose.yml`, `docker/` | Dev/CI only, tested in CI |
@@ -178,7 +182,8 @@ set -a; . ./.env; set +a
 docker compose up -d --wait       # dev PostgreSQL :54329, throwaway test server :54330
 pnpm db:bootstrap                 # privileged, once per database
 pnpm db:migrate                   # as tenentis_migrator
-pnpm test                         # typecheck + lint + unit + tenant security gate
+pnpm test                         # typecheck + lint + unit + tenant security gate + assurance tests
+pnpm assurance gate               # isolation gate with an evidence report
 ```
 
 `pnpm test:tenant` is the **required security gate**. It runs against real
@@ -187,8 +192,11 @@ to SQL, roles, policies, the tenant transaction, authorization, the HTTP
 boundary or a module table must keep it green and add a test for the new
 behavior. CI runs it on every push and pull request, on PostgreSQL 14 to 18 and
 through PgBouncer (`.github/workflows/tenant-security.yml`). `pnpm lint` must
-report 0 findings; accept a deliberate exception only with an inline
-`lint-allow: <reason>`.
+report 0 findings, and `pnpm assurance gate` must exit 0. A new tenant table
+needs test rows in `src/assurance/disposable.ts`, or the gate reports it as not
+tested (exit 3). Accept a deliberate lint exception only with an inline
+`lint-allow: <reason>`, and an assurance finding only in `accepted` in
+`assurance.config.json`, with a reason and an expiry date.
 
 Adding a module: see `docs/architecture/modules.md`. In short: a migration
 following rule 7, a `defineModule(...)` declaration, operations taking a

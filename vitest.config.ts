@@ -26,6 +26,18 @@ export default defineConfig({
           hookTimeout: 60_000,
         },
       },
+      {
+        // Checks the assurance tools against schemas broken on purpose. Each test
+        // bootstraps its own database, which resets the cluster-wide role
+        // passwords: files run one at a time, and never next to the gate above.
+        test: {
+          name: 'assurance',
+          fileParallelism: false,
+          include: ['tests/assurance/**/*.test.ts'],
+          environment: 'node',
+          testTimeout: 60_000,
+        },
+      },
     ],
   },
 });
