@@ -21,6 +21,17 @@ export class AuthenticationError extends TenentisError {
 }
 
 /**
+ * The identity provider's signing keys cannot be read, so credentials can be
+ * neither accepted nor rejected. Fails closed as 503, not 401: the caller's
+ * token may be fine. `cause` is for server logs only.
+ */
+export class IdentityProviderUnavailableError extends TenentisError {
+  constructor(cause: unknown) {
+    super('identity_provider_unavailable', 503, 'authentication is temporarily unavailable', { cause });
+  }
+}
+
+/**
  * The principal may not act in the requested tenant (no membership, inactive
  * membership, suspended tenant, disabled subject, missing permission). The
  * public message is deliberately uniform so callers cannot probe which tenants
