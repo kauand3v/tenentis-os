@@ -19,6 +19,7 @@
       "access": "read",
       "tables": [
         "tenentis.tenants",
+        "tenentis.subjects",
         "tenentis.memberships"
       ],
       "reason": "Resolves memberships before a tenant context exists; SELECT only."
@@ -28,6 +29,7 @@
       "access": "write",
       "tables": [
         "tenentis.tenants",
+        "tenentis.subjects",
         "tenentis.memberships",
         "tenentis.audit_events"
       ],
@@ -50,6 +52,7 @@
       "src/db/migrate.ts": "Migration runner; migrator role, no request path.",
       "src/db/bootstrap.ts": "Privileged one-time bootstrap; no request path.",
       "src/identity/authorizer.ts": "Issues authorized contexts after the membership check.",
+      "src/jobs/tenant-job.ts": "Names a job's subject after checking the envelope signature.",
       "src/identity/adapters/oidc-token-verifier.ts": "Authentication adapter; verifies tokens.",
       "src/identity/adapters/static-token-verifier.ts": "Development-only authentication adapter.",
       "src/tenancy/provisioning.ts": "Audited provisioning on the admin role.",

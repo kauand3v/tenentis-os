@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { withTenantTransaction, type TenantScope } from '../db/tenant-transaction.ts';
 import { AuthorizationError, TenentisError } from '../errors.ts';
 import type { SubjectAuthorizer } from '../identity/authorizer.ts';
+import { createVerifiedSubject } from '../identity/principal.ts';
 import { roleGrants, type PermissionDefinition } from '../identity/roles.ts';
 import { assertAuthorizedContext, type AuthorizedTenantContext } from '../tenancy/context.ts';
 
@@ -109,7 +110,7 @@ export class TenantJobRunner {
     const job = open(keys, sealed, now);
     if (!Object.hasOwn(handlers, job.type)) throw new JobRejectedError(`no handler for "${job.type}"`);
     const handler = handlers[job.type]!;
-    const ctx = await authorizer.authorizeSubject(job.subjectId, job.tenantId);
+    const ctx = await authorizer.authorizeSubject(createVerifiedSubject(job));
     if (!roleGrants(ctx.role, handler.permission)) throw new AuthorizationError(`missing permission ${handler.permission.key}`);
     return withTenantTransaction(appPool, ctx, (scope) => handler.handle(scope, job.payload, { jobId: job.jobId }));
   }

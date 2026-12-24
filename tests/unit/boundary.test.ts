@@ -4,8 +4,8 @@ import { sql } from '../../src/db/sql.ts';
 import { withTenantTransaction } from '../../src/db/tenant-transaction.ts';
 import { AuthenticationError, AuthorizationError } from '../../src/errors.ts';
 import { TenantBoundary } from '../../src/http/boundary.ts';
-import type { TenantAuthorizer } from '../../src/identity/authorizer.ts';
-import { createTrustedPrincipal, type PrincipalVerifier } from '../../src/identity/principal.ts';
+import { MembershipAuthorizer, type TenantAuthorizer } from '../../src/identity/authorizer.ts';
+import { createTrustedPrincipal, createVerifiedSubject, type PrincipalVerifier } from '../../src/identity/principal.ts';
 import { definePermission } from '../../src/identity/roles.ts';
 import { issueAuthorizedContext } from '../../src/tenancy/context.ts';
 
@@ -100,6 +100,17 @@ describe('withTenantTransaction protocol', () => {
     const { pool } = fakePool();
     await expect(withTenantTransaction(pool, { tenantId: T, subjectId: S, role: 'owner' }, vi.fn())).rejects.toThrow();
     expect(pool.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('MembershipAuthorizer', () => {
+  it('refuses raw ids and look-alikes in place of a verified subject, before any query', async () => {
+    const query = vi.fn();
+    const authorizer = new MembershipAuthorizer({ query } as never);
+    for (const forged of [{ subjectId: S, tenantId: T }, { ...createVerifiedSubject({ subjectId: S, tenantId: T }) }, S]) {
+      await expect(authorizer.authorizeSubject(forged as never)).rejects.toMatchObject({ status: 403, reason: 'subject was not named by a verified source' });
+    }
+    expect(query).not.toHaveBeenCalled();
   });
 });
 

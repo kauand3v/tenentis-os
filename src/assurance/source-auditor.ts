@@ -99,6 +99,9 @@ export async function auditSource(root: string, config: AssuranceConfig): Promis
         if (method === 'createTrustedPrincipal' && !trusted) {
           report(node, 'principal-forged', 'high', 'Creates a trusted principal itself', 'Only an authentication adapter that verified credentials may do this.', 'Implement PrincipalVerifier, or list the adapter under source.trusted with a reason.');
         }
+        if (method === 'createVerifiedSubject' && !trusted) {
+          report(node, 'subject-forged', 'high', 'Names a verified subject itself', 'Only code that checked a signed source, such as a job envelope, may do this.', 'Use TenantJobRunner, or MembershipAuthorizer.authorize with a verified principal.');
+        }
         if (inside && LATER.has(method) && !insidePromiseExecutor(node)) {
           report(node, 'work-after-transaction', 'high', `Schedules work with ${method} inside tenant work`, 'The callback can run after the transaction, and its tenant context, have ended.', 'Await the work, or hand it over with sealTenantJob.');
         }

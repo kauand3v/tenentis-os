@@ -10,6 +10,7 @@ it('reports each kind of mistake once, and nothing in the correct file', async (
     'raw-connection:src/bad.ts:1',
     'raw-query:src/bad.ts:1',
     'scope-stored:src/bad.ts:1',
+    'subject-forged:src/bad.ts:1',
     'tenant-from-header:src/bad.ts:1',
     'unawaited-tenant-work:src/bad.ts:1',
     'unawaited-tenant-work:src/bad.ts:2',

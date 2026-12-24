@@ -346,12 +346,14 @@ function checkUnclassified(snapshot: CatalogSnapshot, config: AssuranceConfig, a
 }
 
 function checkCrossTenantRoles(snapshot: CatalogSnapshot, config: AssuranceConfig, tables: RelationInfo[], add: Add): void {
+  // Global tables have no tenant key, but a write there still reaches every tenant.
+  const shared = [...tables, ...snapshot.relations.filter((r) => r.name in config.globalTables && !tables.includes(r))];
   for (const cross of config.crossTenantRoles) {
     add({
       rule: 'cross-tenant-role', severity: 'info', object: cross.role, summary: `"${cross.role}" is declared to see several tenants (${cross.access})`,
       evidence: `tables: ${cross.tables.join(', ')}`, why: cross.reason, fix: 'Keep its credentials away from code that handles tenant requests.',
     });
-    for (const table of tables) {
+    for (const table of shared) {
       const held = table.privileges[cross.role] ?? [];
       const excess = cross.tables.includes(table.name) ? held.filter((p) => cross.access === 'read' && p !== 'SELECT') : held;
       if (excess.length === 0) continue;

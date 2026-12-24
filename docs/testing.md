@@ -13,9 +13,9 @@ pnpm test           # all of the above, in order
 
 | Project | Files | Tests | Needs |
 |---|---|---|---|
-| `unit` | `tests/unit/*.test.ts` (9) | 160 | nothing |
+| `unit` | `tests/unit/*.test.ts` (9) | 161 | nothing |
 | `tenant-security` | `tests/integration/*.test.ts` (13) | 118 | a disposable PostgreSQL 14+ server |
-| `assurance` | `tests/assurance/*.test.ts` (4) | 50 | the same server; files run one after another |
+| `assurance` | `tests/assurance/*.test.ts` (4) | 51 | the same server; files run one after another |
 
 Integration files: `tenant-isolation`, `authorization`, `context-pooling`,
 `privileges`, `http-boundary`, `oidc`, `migrations`, `isolation-evidence`,

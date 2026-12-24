@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import pg from 'pg';
 import { sql } from '../../../../src/db/sql.ts';
 import type { TenantScope } from '../../../../src/db/tenant-transaction.ts';
-import { createTrustedPrincipal } from '../../../../src/identity/principal.ts';
+import { createTrustedPrincipal, createVerifiedSubject } from '../../../../src/identity/principal.ts';
 import { issueAuthorizedContext } from '../../../../src/tenancy/context.ts';
 
 const storage = new pg.Pool();
@@ -17,6 +17,7 @@ export function tenantOf(req: IncomingMessage) {
 }
 export const forged = issueAuthorizedContext({ tenantId: 'x', subjectId: 'y', role: 'owner' });
 export const principal = createTrustedPrincipal({ issuer: 'i', subject: 's', verifiedBy: 'nobody' });
+export const subject = createVerifiedSubject({ subjectId: 's', tenantId: 'x' });
 
 async function save(scope: TenantScope) {
   await scope.db.query(sql`SELECT 1`);

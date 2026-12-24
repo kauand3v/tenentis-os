@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { isConnectionFailure } from '../db/pools.ts';
 import { AuthorizationError, DatabaseUnavailableError } from '../errors.ts';
 import { issueAuthorizedContext, isUuid, type AuthorizedTenantContext } from '../tenancy/context.ts';
-import { isTrustedPrincipal, type TrustedPrincipal } from './principal.ts';
+import { isTrustedPrincipal, isVerifiedSubject, type TrustedPrincipal, type VerifiedSubject } from './principal.ts';
 import { isMembershipRole } from './roles.ts';
 
 /**
@@ -23,11 +23,11 @@ export interface TenantAuthorizer {
 
 /**
  * Re-checks a subject that was already authorized once, e.g. when a queued job
- * finally runs. Same rules as TenantAuthorizer; the subject is named by its
- * internal id, which must come from a trusted source.
+ * finally runs. Same rules as TenantAuthorizer; raw ids are refused, the
+ * subject must be a VerifiedSubject.
  */
 export interface SubjectAuthorizer {
-  authorizeSubject(subjectId: string, requestedTenantId: string): Promise<AuthorizedTenantContext>;
+  authorizeSubject(subject: VerifiedSubject): Promise<AuthorizedTenantContext>;
 }
 
 interface MembershipRow {
@@ -65,10 +65,12 @@ export class MembershipAuthorizer implements TenantAuthorizer, SubjectAuthorizer
     return this.#resolve(BY_PRINCIPAL, [principal.issuer, principal.subject, requestedTenantId], requestedTenantId);
   }
 
-  async authorizeSubject(subjectId: string, requestedTenantId: string): Promise<AuthorizedTenantContext> {
+  async authorizeSubject(subject: VerifiedSubject): Promise<AuthorizedTenantContext> {
+    if (!isVerifiedSubject(subject)) throw new AuthorizationError('subject was not named by a verified source');
+    const { subjectId, tenantId } = subject;
     if (!isUuid(subjectId)) throw new AuthorizationError('subject id is not a valid UUID');
-    if (!isUuid(requestedTenantId)) throw new AuthorizationError('requested tenant id is not a valid UUID');
-    return this.#resolve(BY_SUBJECT, [subjectId, requestedTenantId], requestedTenantId);
+    if (!isUuid(tenantId)) throw new AuthorizationError('requested tenant id is not a valid UUID');
+    return this.#resolve(BY_SUBJECT, [subjectId, tenantId], tenantId);
   }
 
   async #resolve(query: string, values: readonly string[], requestedTenantId: string): Promise<AuthorizedTenantContext> {

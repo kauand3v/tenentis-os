@@ -118,6 +118,10 @@ const CASES: Broken[] = [
     name: 'a cross-tenant role with undeclared access', sql: `GRANT SELECT ON ${T} TO tenentis_authz`,
     findings: [`high cross-tenant-role-excess:${T}:tenentis_authz`], violated: [],
   },
+  {
+    name: 'a cross-tenant role that can write a global table', sql: 'GRANT UPDATE ON tenentis.subjects TO tenentis_authz',
+    findings: ['high cross-tenant-role-excess:tenentis.subjects:tenentis_authz'], violated: [],
+  },
 ];
 
 async function examine(sql: string | null) {

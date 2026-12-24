@@ -35,7 +35,7 @@ or copy code from InstallPass or any other repository.
 | OIDC access token verifier | `src/identity/adapters/oidc-token-verifier.ts`, `verifier-from-env.ts` | Implemented, tested with a local issuer; not tested with a hosted provider |
 | Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
 | Isolation evidence demo (`pnpm demo:isolation`) | `src/demo/isolation-evidence.ts`, `src/cli/demo-isolation.ts` | Demo only, tested |
-| Isolation assurance tools (`pnpm assurance`) | `src/assurance/`, `src/cli/assurance.ts`, `assurance.config.json` | Tested locally; changed workflow not yet run on GitHub |
+| Isolation assurance tools (`pnpm assurance`) | `src/assurance/`, `src/cli/assurance.ts`, `assurance.config.json` | Implemented, tested, in CI |
 | Signed background jobs | `src/jobs/tenant-job.ts` | Implemented, tested; no replay protection |
 | Request log (one JSON line per request) | `src/http/server.ts`, `src/cli/serve.ts` | Implemented, tested; no metrics |
 | Backup and restore drill | `scripts/backup-drill.sh` | Local only, tested by hand |
@@ -66,6 +66,8 @@ bug, whatever the tests say.
    most a *selector*. The only way to obtain a tenant context is
    `MembershipAuthorizer.authorize(principal, requestedTenantId)`, which checks
    an active membership of the verified subject in an active tenant.
+   `authorizeSubject` makes the same check for a signed job, and accepts only a
+   `VerifiedSubject`, never raw ids.
 2. **Identity comes from a verified principal.** Only an authentication adapter
    implementing `PrincipalVerifier` creates a `TrustedPrincipal`, after
    verifying credentials. The core never parses tokens itself.

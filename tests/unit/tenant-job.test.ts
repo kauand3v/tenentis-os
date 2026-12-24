@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TenantContextError } from '../../src/errors.ts';
+import { isVerifiedSubject } from '../../src/identity/principal.ts';
 import { definePermission } from '../../src/identity/roles.ts';
 import { JobRejectedError, sealTenantJob, TenantJobRunner } from '../../src/jobs/tenant-job.ts';
 import { issueAuthorizedContext } from '../../src/tenancy/context.ts';
@@ -13,7 +14,7 @@ const calls: string[][] = [];
 const runner = (role?: 'viewer') =>
   new TenantJobRunner({
     keys: [KEY, OLD],
-    authorizer: { authorizeSubject: async (subject, tenant) => { calls.push([subject, tenant]); if (role) return ctx; throw reached; } },
+    authorizer: { authorizeSubject: async (subject) => { expect(isVerifiedSubject(subject)).toBe(true); calls.push([subject.subjectId, subject.tenantId]); if (role) return ctx; throw reached; } },
     appPool: null as never,
     handlers: { send: { permission: definePermission('mail.send', 'admin'), handle: async () => 'done' } },
   });

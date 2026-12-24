@@ -13,7 +13,7 @@ import { contactsModule } from '../modules/contacts/module.ts';
 import * as contacts from '../modules/contacts/repository.ts';
 import { TenantProvisioning } from '../tenancy/provisioning.ts';
 import { assertLocalTarget } from './attack-simulator.ts';
-import type { DisposableDatabase, SyntheticMember, SyntheticWorld } from './disposable.ts';
+import { syntheticPrincipal, type DisposableDatabase, type SyntheticMember, type SyntheticWorld } from './disposable.ts';
 import { held, scenario, violated, type Observation, type ScenarioFamily, type ScenarioResult } from './scenario.ts';
 
 /**
@@ -112,9 +112,10 @@ export async function auditContextPropagation(db: Pick<DisposableDatabase, 'app'
       await check('background-job', 'expired', 'Run an expired job', () => refused(seal(a), JobRejectedError, Date.now() + 25 * 60 * 60 * 1000)),
       await check('background-job', 'revoked-member', 'Run a job of a member revoked after queueing', async () => {
         const provisioning = new TenantProvisioning(admin, 'isolation-assurance');
-        const subject = await provisioning.ensureSubject({ issuer: a.principal.issuer, externalId: `leaver-${randomBytes(4).toString('hex')}` });
+        const principal = syntheticPrincipal(`leaver-${randomBytes(4).toString('hex')}`);
+        const subject = await provisioning.ensureSubject({ issuer: principal.issuer, externalId: principal.subject });
         await provisioning.grantMembership({ tenantId: a.tenantId, subjectId: subject.id, role: 'member' });
-        const sealed = seal({ ...a, context: await authorizer.authorizeSubject(subject.id, a.tenantId) });
+        const sealed = seal({ ...a, context: await authorizer.authorize(principal, a.tenantId) });
         const before = (await runner.run(sealed)) as string[];
         if (!only(before, a)) return violated(`before revocation the job saw ${JSON.stringify(before)}`);
         await provisioning.setMembershipStatus(a.tenantId, subject.id, 'revoked');

@@ -565,9 +565,9 @@ pnpm assurance gate # isolation gate with an evidence report
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| `unit` (9 files) | 160 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification |
+| `unit` (9 files) | 161 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification |
 | `tenant-security` (13 files) | 118 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, OIDC identities, demo evidence, request log, lost connections, database outage, stall and recovery |
-| `assurance` (4 files) | 50 | the assurance tools report schemas, roles and migrations that were broken on purpose, and stay quiet on correct ones |
+| `assurance` (4 files) | 51 | the assurance tools report schemas, roles and migrations that were broken on purpose, and stay quiet on correct ones |
 
 `pnpm assurance gate` analyzes policies, attacks two synthetic tenants, checks
 connection reuse, background jobs, migrations and source code, and writes a
@@ -681,7 +681,7 @@ Checklist and open questions: [docs/deployment.md](docs/deployment.md).
 | Module system | Partial | contract and one reference module; no runtime registration of migrations |
 | OIDC access token verification | Partial | `oidc` tests against a local issuer; not tested with a hosted provider |
 | Login pages, sessions, automatic user creation | Not implemented | the client application runs the login |
-| Isolation assurance tools and CI gate | Verified locally | `test:assurance`, `pnpm assurance gate`; the changed workflow has not run on GitHub yet |
+| Isolation assurance tools and CI gate | Verified in CI | `test:assurance`, `pnpm assurance gate` |
 | Signed background jobs | Verified | `tenant-job` tests, gate; no replay protection |
 | Observability | Partial | one JSON log line per request; no metrics or tracing |
 | Backup and restore | Partial | logical restore rehearsed locally ([docs/backup-and-recovery.md](docs/backup-and-recovery.md)) |

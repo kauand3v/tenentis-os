@@ -47,8 +47,9 @@ Local results of 2026-12-23 for this change. T is 118 tests, S is 50.
 | 16.16, direct | 118 passed | 50 passed | 111 of 111 held |
 | 16.16, runtime roles through PgBouncer, transaction mode | 118 passed | not run | 120 of 120 held, direct and pooler |
 
-Unit: 160 passed. Demo: 13 of 13. The workflow file runs the same suites, but
-**the changed workflow has not run on GitHub yet**.
+Unit: 160 passed. Demo: 13 of 13. These results are for commit `c02bada`, on
+which GitHub Actions also passed. Later changes added one unit test and one
+assurance test; see the workflow runs for current results.
 
 ## Not tested
 

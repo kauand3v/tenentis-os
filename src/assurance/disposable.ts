@@ -95,6 +95,10 @@ export interface SyntheticWorld {
 
 const ISSUER = 'https://assurance.tenentis.invalid';
 
+/** A principal for a synthetic subject; no credentials are involved. */
+export const syntheticPrincipal = (externalId: string): TrustedPrincipal =>
+  createTrustedPrincipal({ issuer: ISSUER, subject: externalId, verifiedBy: 'assurance' });
+
 /** Two tenants with one owner each and at least one row in every current tenant table. */
 export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 'authz' | 'admin'>): Promise<SyntheticWorld> {
   const app = createPool('app', { connectionString: db.app, max: 1 });
@@ -109,7 +113,7 @@ export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 
       const externalId = `owner-${label}-${run}`;
       const subject = await provisioning.ensureSubject({ issuer: ISSUER, externalId });
       await provisioning.grantMembership({ tenantId: tenant.id, subjectId: subject.id, role: 'owner' });
-      const principal = createTrustedPrincipal({ issuer: ISSUER, subject: externalId, verifiedBy: 'assurance' });
+      const principal = syntheticPrincipal(externalId);
       const context = await authorizer.authorize(principal, tenant.id);
       await withTenantTransaction(app, context, async (scope) => {
         await defineField(scope, { entityType: 'contact', key: 'tier', label: 'Tier', dataType: 'text' });
