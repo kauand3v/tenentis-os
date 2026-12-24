@@ -80,6 +80,14 @@ export async function auditSource(root: string, config: AssuranceConfig): Promis
       findings.push({ id: `${rule}:${path}:${n}`, rule, severity, object: `${path}:${line}`, summary, evidence: node.getText(file).replace(/\s+/g, ' ').slice(0, 140), why, fix });
     };
 
+    // The name it was declared with, so `import { x as y }` does not hide a call.
+    const originalName = (id: TS.Identifier): string => {
+      const symbol = checker.getSymbolAtLocation(id);
+      if (!symbol || !(symbol.flags & ts.SymbolFlags.Alias)) return id.text;
+      const target = checker.getAliasedSymbol(symbol);
+      return target.declarations?.length ? target.name : id.text;
+    };
+
     const visit = (node: TS.Node, insideTenantWork: boolean): void => {
       let inside = insideTenantWork;
       if (ts.isFunctionLike(node) && node.parameters.some((p) => isScope(p.name))) inside = true;
@@ -89,7 +97,7 @@ export async function auditSource(root: string, config: AssuranceConfig): Promis
       }
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
-        const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : '';
+        const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? originalName(callee) : '';
         if (ts.isPropertyAccessExpression(callee) && (method === 'query' || method === 'connect') && !trusted && isDatabase(callee.expression)) {
           report(node, 'raw-query', 'high', 'Uses a pool or client directly', 'The query runs outside withTenantTransaction, so it has no tenant context or somebody set it by hand.', 'Use scope.db inside withTenantTransaction, or list the file under source.trusted with a reason.');
         }

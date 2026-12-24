@@ -123,7 +123,8 @@ needs at least 32 bytes; during rotation list the old one second.
 - The attack simulator reports a table without rows for both tenants as not
   tested. New tables need rows in `src/assurance/disposable.ts`.
 - The migration guard sees lost guarantees, not data changed by a migration.
-- The source audit reads TypeScript. It does not follow `any`, and does not see
+- The source audit reads TypeScript. It follows renamed imports, but not a
+  function copied into a variable first. It does not follow `any`, and does not see
   SQL sent by libraries or other languages.
 - Callable `SECURITY DEFINER` functions are reported; their bodies are not analyzed.
 - Rewrite rules (`CREATE RULE`) on tables are not analyzed.
