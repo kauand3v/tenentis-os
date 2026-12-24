@@ -14,12 +14,14 @@
     "lint": "node tools/lint.ts",
     "test:unit": "vitest run --project unit",
     "test:tenant": "vitest run --project tenant-security",
-    "test": "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:tenant",
+    "test:assurance": "vitest run --project assurance",
+    "test": "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:tenant && pnpm test:assurance",
     "db:bootstrap": "node src/cli/bootstrap.ts",
     "db:migrate": "node src/cli/migrate.ts",
     "dev:seed": "node src/cli/seed-dev.ts",
     "dev:serve": "node src/cli/serve.ts",
     "demo:isolation": "node src/cli/demo-isolation.ts",
+    "assurance": "node src/cli/assurance.ts",
     "env:init": "node src/cli/env-init.ts"
   },
   "dependencies": {

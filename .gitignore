@@ -8,3 +8,4 @@ dist/
 
 # Local CA bundle for TLS-intercepting proxies (docker compose build secret)
 docker/extra-ca.local.pem
+assurance-evidence/

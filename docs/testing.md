@@ -5,6 +5,7 @@ pnpm typecheck      # tsc --strict over src, tests, tools
 pnpm lint           # formatting and tenant-security rules
 pnpm test:unit      # Vitest project "unit": no database
 pnpm test:tenant    # Vitest project "tenant-security": real PostgreSQL
+pnpm test:assurance # Vitest project "assurance": real PostgreSQL
 pnpm test           # all of the above, in order
 ```
 
@@ -12,11 +13,18 @@ pnpm test           # all of the above, in order
 
 | Project | Files | Tests | Needs |
 |---|---|---|---|
-| `unit` | `tests/unit/*.test.ts` (6) | 114 | nothing |
-| `tenant-security` | `tests/integration/*.test.ts` (8) | 108 | a disposable PostgreSQL 14+ server |
+| `unit` | `tests/unit/*.test.ts` (9) | 161 | nothing |
+| `tenant-security` | `tests/integration/*.test.ts` (13) | 118 | a disposable PostgreSQL 14+ server |
+| `assurance` | `tests/assurance/*.test.ts` (4) | 51 | the same server; files run one after another |
 
 Integration files: `tenant-isolation`, `authorization`, `context-pooling`,
-`privileges`, `http-boundary`, `oidc`, `migrations`, `isolation-evidence`.
+`privileges`, `http-boundary`, `oidc`, `migrations`, `isolation-evidence`,
+`request-log`, `lost-connection`, `database-failure`, `server-robustness`,
+`security-boundary`.
+
+The `assurance` project breaks a disposable schema on purpose and checks that
+the tools report it. What each suite covers:
+[isolation-test-matrix.md](isolation-test-matrix.md).
 
 OIDC tests use `tests/support/oidc-issuer.ts`, a loopback issuer that serves
 discovery and JWKS over HTTP and signs tokens with real keys. No external
@@ -66,13 +74,17 @@ TENENTIS_TEST_DATABASE_ADMIN_URL=postgres://postgres:pw@127.0.0.1:5517/postgres 
 
 - `pnpm demo:isolation` prints PASS/FAIL per isolation property (13 properties)
   and exits non-zero if any fails.
+- `pnpm assurance gate` tests isolation and writes an evidence report
+  ([assurance.md](assurance.md)).
+- `scripts/backup-drill.sh` rehearses a local backup and restore.
 - `scripts/smoke-api.sh` runs 10 HTTP checks against the compose API.
 
 ## CI
 
 `.github/workflows/tenant-security.yml`, on every push and pull request:
-`gate` (PG 16: typecheck, lint, unit, gate, demo), `postgres-versions`
-(14, 15, 17, 18), `pgbouncer` (gate through PgBouncer 1.26, transaction mode)
+`gate` (PG 16: typecheck, lint, unit, gate, demo, assurance
+tests and gate), `postgres-versions` (14, 15, 17, 18: gate and assurance tests),
+`pgbouncer` (gate and assurance gate through PgBouncer 1.26, transaction mode)
 and `docker-quickstart` (clean-runner quickstart, smoke test, gate, demo).
 
 ## Rules for tests

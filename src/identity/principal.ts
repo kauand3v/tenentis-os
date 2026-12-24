@@ -51,6 +51,30 @@ export function isTrustedPrincipal(value: unknown): value is TrustedPrincipal {
   return typeof value === 'object' && value !== null && issued.has(value);
 }
 
+/**
+ * A subject and tenant that were authorized before and named by a source that
+ * proved it, such as a signed job envelope. It is not an authorization: the
+ * membership is checked again. Deliberately not exported from src/index.ts.
+ */
+export interface VerifiedSubject {
+  readonly subjectId: string;
+  readonly tenantId: string;
+}
+
+const verifiedSubjects = new WeakSet<object>();
+
+/** Call only after verifying the source. The source audit reports other callers. */
+export function createVerifiedSubject(input: VerifiedSubject): VerifiedSubject {
+  const subject: VerifiedSubject = Object.freeze({ subjectId: input.subjectId, tenantId: input.tenantId });
+  verifiedSubjects.add(subject);
+  return subject;
+}
+
+/** True only for objects created by createVerifiedSubject in this process. */
+export function isVerifiedSubject(value: unknown): value is VerifiedSubject {
+  return typeof value === 'object' && value !== null && verifiedSubjects.has(value);
+}
+
 /** Minimal, transport-neutral view of an incoming request's credentials. */
 export interface RequestCredentials {
   readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>;

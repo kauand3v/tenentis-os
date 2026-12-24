@@ -3,6 +3,7 @@ import pg from 'pg';
 import type { TestProject } from 'vitest/node';
 import { runBootstrap } from '../../src/db/bootstrap.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
+import { connectionHost } from '../../src/db/target-host.ts';
 
 /**
  * Creates a fresh, uniquely named database on a DISPOSABLE PostgreSQL server,
@@ -63,14 +64,14 @@ export default async function setup(project: TestProject): Promise<() => Promise
         '(privileged URL of a disposable PostgreSQL server, e.g. from `docker compose up -d postgres`).',
     );
   }
-  const host = new URL(adminUrl).hostname;
+  const host = connectionHost(adminUrl);
   if (!['localhost', '127.0.0.1', '::1', 'postgres'].includes(host) && process.env.TENENTIS_TEST_ALLOW_REMOTE_DB !== '1') {
     throw new Error(`refusing to run security tests against non-local host "${host}"`);
   }
 
   const poolerUrl = process.env.TENENTIS_TEST_POOLER_URL || undefined;
   if (poolerUrl) {
-    const ph = new URL(poolerUrl).hostname;
+    const ph = connectionHost(poolerUrl);
     if (!['localhost', '127.0.0.1', '::1', 'pgbouncer'].includes(ph) && process.env.TENENTIS_TEST_ALLOW_REMOTE_DB !== '1') {
       throw new Error(`refusing to run security tests through non-local pooler "${ph}"`);
     }

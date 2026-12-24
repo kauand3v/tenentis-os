@@ -15,7 +15,7 @@ export {
   type TrustedPrincipal,
 } from './identity/principal.ts';
 export { OidcTokenVerifier, type OidcVerifierOptions } from './identity/adapters/oidc-token-verifier.ts';
-export { MembershipAuthorizer, type TenantAuthorizer } from './identity/authorizer.ts';
+export { MembershipAuthorizer, type SubjectAuthorizer, type TenantAuthorizer } from './identity/authorizer.ts';
 export {
   CorePermissions,
   definePermission,
@@ -31,4 +31,5 @@ export * from './extensions/fields.ts';
 export { defineField, deprecateField, listFieldDefinitions, customFieldContainment } from './extensions/repository.ts';
 export { defineModule, ModuleRegistry, requirePermission, type ModuleDefinition } from './modules/contract.ts';
 export { TenantBoundary, type TenantRequest } from './http/boundary.ts';
-export { createTenentisServer } from './http/server.ts';
+export { createTenentisServer, type RequestRecord } from './http/server.ts';
+export { JobRejectedError, sealTenantJob, TenantJobRunner, type JobHandler } from './jobs/tenant-job.ts';

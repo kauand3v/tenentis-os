@@ -1,0 +1,74 @@
+{
+  "schemas": [
+    "tenentis"
+  ],
+  "tenantColumn": "tenant_id",
+  "tenantColumnOverrides": {
+    "tenentis.tenants": "id"
+  },
+  "globalTables": {
+    "tenentis.subjects": "Identities are shared across tenants; only the authz and admin roles can read them.",
+    "tenentis.schema_migrations": "Migration bookkeeping; no tenant data and no runtime grants."
+  },
+  "runtimeRoles": [
+    "tenentis_app"
+  ],
+  "crossTenantRoles": [
+    {
+      "role": "tenentis_authz",
+      "access": "read",
+      "tables": [
+        "tenentis.tenants",
+        "tenentis.subjects",
+        "tenentis.memberships"
+      ],
+      "reason": "Resolves memberships before a tenant context exists; SELECT only."
+    },
+    {
+      "role": "tenentis_admin",
+      "access": "write",
+      "tables": [
+        "tenentis.tenants",
+        "tenentis.subjects",
+        "tenentis.memberships",
+        "tenentis.audit_events"
+      ],
+      "reason": "Audited platform provisioning; no grants on module tables."
+    }
+  ],
+  "tenantContextExpressions": [
+    "tenentis.current_tenant_id()"
+  ],
+  "tenantSetting": "tenentis.tenant_id",
+  "subjectSetting": "tenentis.subject_id",
+  "source": {
+    "include": [
+      "src"
+    ],
+    "trusted": {
+      "src/db/pools.ts": "Creates the role pools.",
+      "src/db/target-host.ts": "Parses a connection URL; never connects.",
+      "src/db/tenant-transaction.ts": "Implements the tenant transaction.",
+      "src/db/migrate.ts": "Migration runner; migrator role, no request path.",
+      "src/db/bootstrap.ts": "Privileged one-time bootstrap; no request path.",
+      "src/identity/authorizer.ts": "Issues authorized contexts after the membership check.",
+      "src/jobs/tenant-job.ts": "Names a job's subject after checking the envelope signature.",
+      "src/identity/adapters/oidc-token-verifier.ts": "Authentication adapter; verifies tokens.",
+      "src/identity/adapters/static-token-verifier.ts": "Development-only authentication adapter.",
+      "src/tenancy/provisioning.ts": "Audited provisioning on the admin role.",
+      "src/demo/isolation-evidence.ts": "Demo on synthetic data; refuses production.",
+      "src/cli/demo-isolation.ts": "Creates the disposable demo database.",
+      "src/cli/seed-dev.ts": "Development seed on the admin role.",
+      "src/assurance/catalog.ts": "Read-only catalog queries.",
+      "src/assurance/attack-simulator.ts": "Attacks synthetic tenants; always rolls back; local hosts only.",
+      "src/assurance/pool-validator.ts": "Poisons connections on purpose; local hosts only.",
+      "src/assurance/migration-guard.ts": "Reads catalogs of a disposable database.",
+      "src/assurance/disposable.ts": "Creates disposable databases with synthetic principals.",
+      "src/assurance/benchmark.ts": "Measures a disposable database.",
+      "src/assurance/gate.ts": "Read-only catalog connection."
+    }
+  },
+  "migrationsReviewedThrough": null,
+  "failOn": "high",
+  "accepted": []
+}

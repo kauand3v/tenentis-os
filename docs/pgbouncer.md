@@ -68,6 +68,7 @@ PGPASSWORD=$TENENTIS_PG_SUPERUSER_PASSWORD psql -h 127.0.0.1 -p 64329 -U postgre
 |---|---|
 | Security gate, runtime roles through PgBouncer 1.22 (Ubuntu package, transaction mode) | 100/100 (before the OIDC tests were added) |
 | Security gate through compose `pgbouncer-test` (1.26.1) | all pass, in CI job `pgbouncer` |
+| `pnpm assurance gate` with `TENENTIS_ASSURANCE_POOLER_URL` (1.26.1) | 120 of 120 scenarios held, 9 of them through PgBouncer; run locally, not yet in CI |
 | `SHOW CONFIG` | `pool_mode = transaction`, `max_prepared_statements = 200` on 1.26 |
 | API through PgBouncer | smoke test 10/10; `SHOW POOLS` shows `tenentis_app` and `tenentis_authz` clients; CI job `docker-quickstart` |
 | Bootstrap, then 4 concurrent `db:migrate` runners through PgBouncer | each migration applied exactly once; a rerun is a no-op |

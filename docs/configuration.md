@@ -1,7 +1,8 @@
 # Configuration reference
 
-All configuration comes from environment variables. There are no config files
-and no defaults for secrets. `pnpm env:init` writes a local `.env` (mode 600)
+All runtime configuration comes from environment variables. There are no
+defaults for secrets. The only config file, `assurance.config.json`, is for the
+assurance tools and holds no secrets. `pnpm env:init` writes a local `.env` (mode 600)
 from `.env.example` with random URL-safe values; it refuses to overwrite an
 existing file without `--force` and refuses to run with `NODE_ENV=production`.
 
@@ -73,6 +74,17 @@ in `postgres://` URLs.
 | `TENENTIS_TEST_POOLER_URL` | optional `postgres://host:port` of a pooler in front of the same server; runtime roles connect through it |
 | `TENENTIS_TEST_ALLOW_REMOTE_DB` | `1` allows a non-local test server |
 | `TENENTIS_DEMO_DATABASE_ADMIN_URL` | privileged URL for `pnpm demo:isolation` disposable mode |
+
+### Isolation assurance
+
+| Variable | Purpose |
+|---|---|
+| `TENENTIS_ASSURANCE_ADMIN_URL` | superuser URL of a local throwaway server, for `pnpm assurance gate` |
+| `TENENTIS_ASSURANCE_POOLER_URL` | optional pooler in front of that server; adds the pooled scenarios |
+| `TENENTIS_ASSURANCE_DATABASE_URL` | existing database for `analyze` and `snapshot`; reads catalogs only |
+| `TENENTIS_ASSURANCE_RUNTIME_URL`, `TENENTIS_ASSURANCE_OWNER_URL` | local database with synthetic data, for `attack` |
+
+What is checked is declared in `assurance.config.json` ([assurance.md](assurance.md)).
 
 ## Server-side settings applied by bootstrap
 

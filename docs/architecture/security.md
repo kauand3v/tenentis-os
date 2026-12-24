@@ -50,6 +50,29 @@ and that the role has no elevated attributes.
   change session state or roles, run DDL, or call `set_config`, and stops
   working once the transaction ends.
 
+## When the database fails
+
+- **The process keeps running.** A connection that dies, idle or in use, fails
+  only the operation that was using it.
+- **Waiting is bounded:** 5 s for a connection and 35 s for an answer, more than
+  the 30 s server-side statement timeout, so the client limit acts only on a
+  stall. A stalled operation also waits for its `ROLLBACK`, so it can take about
+  75 s to end.
+- **A failed connection is destroyed,** never returned to the pool. PostgreSQL
+  rolls back what was not committed.
+- **503 `database_unavailable`** means no tenant work began. **500** makes no
+  promise: a connection lost during `COMMIT` leaves the outcome unknown.
+- **Nothing is retried automatically.** Callers may repeat a 503. Repeating a
+  write after a 500 can store it twice; there are no idempotency keys yet.
+- **A result means committed.** If a handler ignores a failed statement,
+  PostgreSQL rolls back at `COMMIT` without an error;
+  `withTenantTransaction` detects that and rejects.
+- Clients never see the cause. It goes to `onError`.
+
+All tenants share the pools (10 application and 5 authorization connections by
+default). One tenant with many slow requests can still make others wait until
+they get a 503; see T15 in the threat model.
+
 ## Row-Level Security
 
 Every table in schema `tenentis` (except `schema_migrations`) has `ENABLE` and
@@ -119,11 +142,14 @@ model). Events are written in the same transaction as the change.
   whoever holds it until it expires (see `../authentication.md`).
   `StaticTokenVerifier` is development-only and refuses `NODE_ENV=production`.
 
+The full list of threats, with the check behind each control and the open
+risks, is in [threat-model.md](threat-model.md).
+
 ## Verified by
 
 `pnpm test:tenant`, see `tests/integration/`: `tenant-isolation`,
 `authorization`, `context-pooling`, `privileges`, `http-boundary`, `oidc`,
-`migrations`, `isolation-evidence`. They run against real PostgreSQL with the
+`migrations`, `isolation-evidence`, `request-log`, `lost-connection`. They run against real PostgreSQL with the
 real roles, on PostgreSQL 14 to 18 and through PgBouncer in transaction mode
 (CI jobs `gate`, `postgres-versions`, `pgbouncer`). `pnpm lint` flags the most
 common rule violations in code and migrations.

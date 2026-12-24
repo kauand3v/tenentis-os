@@ -1,11 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { listAuditEvents } from '../audit/audit.ts';
 import type { TenantScope } from '../db/tenant-transaction.ts';
-import { TenentisError, ValidationError } from '../errors.ts';
+import { AuthorizationError, TenentisError, ValidationError } from '../errors.ts';
 import { defineField, listFieldDefinitions } from '../extensions/repository.ts';
 import { CorePermissions, type PermissionDefinition } from '../identity/roles.ts';
 import { contactsModule } from '../modules/contacts/module.ts';
 import * as contacts from '../modules/contacts/repository.ts';
+import { isUuid } from '../tenancy/context.ts';
 import type { TenantBoundary } from './boundary.ts';
 
 /**
@@ -38,6 +40,7 @@ interface RouteContext {
 
 interface Route {
   readonly method: string;
+  readonly path: string;
   readonly pattern: RegExp;
   readonly keys: readonly string[];
   readonly permission: PermissionDefinition;
@@ -54,7 +57,7 @@ function route(method: string, path: string, permission: PermissionDefinition, h
       }) +
       '$',
   );
-  return { method, pattern, keys, permission, handler };
+  return { method, path, pattern, keys, permission, handler };
 }
 
 const P = contactsModule.permissions;
@@ -126,6 +129,14 @@ const routes: readonly Route[] = [
   })),
 ];
 
+function parseUrl(target: string): URL {
+  try {
+    return new URL(target, 'http://localhost');
+  } catch {
+    throw new TenentisError('bad_request', 400, 'malformed request target');
+  }
+}
+
 function decodePathSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);
@@ -175,17 +186,49 @@ export interface ServerOptions {
   readonly boundary: TenantBoundary;
   /** Receives unexpected errors and 5xx causes (never sent to clients). */
   readonly onError?: (error: unknown) => void;
+  /** Receives one record per request, after the response. Safe to log. */
+  readonly onRequest?: (record: RequestRecord) => void;
+}
+
+/**
+ * What a request log may contain. No token, header, query, body or raw path:
+ * those are client input and can carry secrets or personal data.
+ */
+export interface RequestRecord {
+  /** Also sent to the client as X-Request-Id. */
+  readonly requestId: string;
+  readonly method: string;
+  /** Route pattern, or null when nothing matched. */
+  readonly route: string | null;
+  /** Tenant named in the route, when it is a UUID. On a 403 it was requested, not authorized. */
+  readonly requestedTenantId: string | null;
+  /** Set only after authorization. */
+  readonly subjectId: string | null;
+  readonly status: number;
+  readonly error: string | null;
+  /** Why access was refused. The client gets a uniform message instead. */
+  readonly denialReason: string | null;
+  readonly durationMs: number;
 }
 
 export function createTenentisServer(options: ServerOptions): Server {
   return createServer((req, res) => {
-    void handle(req, res, options);
+    // handle() answers every failure itself. What is left is a callback that
+    // threw; as an unhandled rejection it would end the process for everyone.
+    handle(req, res, options).catch((error: unknown) => {
+      if (!res.headersSent) send(res, 500, { error: 'internal_error' });
+      process.emitWarning(`a request callback threw: ${String(error)}`);
+    });
   });
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, options: ServerOptions): Promise<void> {
+  const start = performance.now();
+  const seen = { route: null as string | null, requestedTenantId: null as string | null, subjectId: null as string | null, error: null as string | null, denialReason: null as string | null };
+  const requestId = randomUUID();
+  res.setHeader('x-request-id', requestId);
   try {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    const url = parseUrl(req.url ?? '/');
     if (req.method === 'GET' && url.pathname === '/healthz') return send(res, 200, { status: 'ok' });
 
     let matched: { route: Route; params: Record<string, string> } | undefined;
@@ -203,6 +246,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, options: Server
     if (!matched) return send(res, pathMatched ? 405 : 404, { error: pathMatched ? 'method_not_allowed' : 'not_found' });
 
     const { route: r, params } = matched;
+    seen.route = r.path;
+    if (isUuid(params.tenantId)) seen.requestedTenantId = params.tenantId;
     // Authenticate and authorize first, so anonymous or foreign callers get
     // 401/403 without their body being read; then read the body OUTSIDE the
     // database transaction, so a slow client cannot hold a connection open.
@@ -211,11 +256,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, options: Server
     // downgraded or a tenant suspended meanwhile is not acted on.
     const tenantRequest = { headers: req.headers, requestedTenantId: params.tenantId! };
     let ctx = await options.boundary.authorize(tenantRequest, r.permission);
+    seen.subjectId = ctx.subjectId;
     const body = await readJson(req);
     if (hasBody(req)) ctx = await options.boundary.authorize(tenantRequest, r.permission);
     const result = await options.boundary.execute(ctx, (scope) => r.handler(scope, { params, query: url.searchParams, body }));
     send(res, result.status, result.body);
   } catch (error) {
+    seen.error = error instanceof TenentisError ? error.code : 'internal_error';
+    if (error instanceof AuthorizationError) seen.denialReason = error.reason;
     if (error instanceof TenentisError) {
       if (error.status >= 500) options.onError?.(error);
       const body: Record<string, unknown> = { error: error.code, message: error.message };
@@ -224,5 +272,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, options: Server
     }
     options.onError?.(error);
     send(res, 500, { error: 'internal_error' });
+  } finally {
+    options.onRequest?.({ requestId, method: req.method ?? '', ...seen, status: res.statusCode, durationMs: Math.round((performance.now() - start) * 100) / 100 });
   }
 }

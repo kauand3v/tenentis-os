@@ -35,6 +35,7 @@ jobs:
       # Disposable CI service container; not a secret.
       TENENTIS_TEST_DATABASE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@localhost:5432/postgres
       TENENTIS_DEMO_DATABASE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@localhost:5432/postgres
+      TENENTIS_ASSURANCE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -50,6 +51,19 @@ jobs:
         run: pnpm test:tenant
       - name: Isolation evidence demo
         run: pnpm demo:isolation
+      - name: Assurance tools against schemas broken on purpose
+        run: pnpm test:assurance
+      - name: Isolation assurance gate
+        run: pnpm assurance gate --benchmark --out assurance-evidence
+      - name: Publish the evidence
+        if: always()
+        run: if [ -f assurance-evidence/evidence.md ]; then cat assurance-evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assurance-evidence
+          path: assurance-evidence
+          if-no-files-found: ignore
 
   # The security gate on every other supported PostgreSQL major version.
   postgres-versions:
@@ -84,6 +98,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Security gate on PostgreSQL ${{ matrix.postgres }}
         run: pnpm test:tenant
+      - name: Assurance tools on PostgreSQL ${{ matrix.postgres }}
+        run: pnpm test:assurance
 
   # The security gate with the runtime roles going through PgBouncer in
   # transaction pooling mode (docker compose services from the quickstart).
@@ -112,6 +128,11 @@ jobs:
           PGPASSWORD="$TENENTIS_PG_SUPERUSER_PASSWORD" psql -h 127.0.0.1 -p 64330 -U postgres pgbouncer -tAc "SHOW CONFIG" | grep -E '^pool_mode\|transaction\|'
       - name: Security gate through PgBouncer
         run: pnpm test:tenant
+      - name: Isolation assurance gate, direct and through PgBouncer
+        env:
+          TENENTIS_ASSURANCE_ADMIN_URL: ${{ env.TENENTIS_TEST_DATABASE_ADMIN_URL }}
+          TENENTIS_ASSURANCE_POOLER_URL: ${{ env.TENENTIS_TEST_POOLER_URL }}
+        run: pnpm assurance gate
       - name: Logs on failure
         if: failure()
         run: docker compose --profile pgbouncer logs
