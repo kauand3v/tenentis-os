@@ -46,8 +46,26 @@ other gates it resets the `tenentis_*` role passwords on that server.
 | Tenant Context Auditor | `source-auditor.ts`, `context-auditor.ts` | Does any code path skip the tenant transaction, and do API, async and job paths keep their tenant? |
 | Migration Guard | `migration-guard.ts` | Which migration removed or weakened a guarantee? |
 | Evidence Generator | `report.ts` | What was tested, where, when, with which result and limits? |
+| Grant Audit | `grants.ts` | Can a role create objects, reach new tables by default, or start with a preset tenant? |
+| Access Auditor | `access-auditor.ts` | Does every route refuse strangers and lower roles? Does an unsafe production setting stop the start? |
+| Audit Coverage | `audit-coverage.ts` | Does every write also write an audit event? Do the tests of fixed defects still exist? |
+| Controls | `controls.ts` | One line per control |
 | Isolation Benchmark | `benchmark.ts` | What does the tenant transaction cost on this machine? |
 | Isolation CI Gate | `gate.ts` | Should this pipeline fail? |
+
+### Controls
+
+| Result | Meaning |
+|---|---|
+| PASS | something was inspected and nothing was wrong; the line says how much was inspected |
+| FAIL | a finding of medium or above that nobody accepted, or an attack that worked |
+| INCOMPLETE | nothing was inspected, or a check gave no answer |
+| NOT APPLICABLE | there is nothing of the kind, or it was not part of the setup; the line says which |
+
+A FAIL makes the run fail, also for a medium finding below `failOn`. An
+INCOMPLETE makes it end with exit code 3. `analyze` reports the controls that
+the catalog can answer and none of the others. See
+[ASSURANCE_EXPANSION](v020/ASSURANCE_EXPANSION.md) for each control and its limits.
 
 ### Severity
 
@@ -73,6 +91,12 @@ that may use the database directly. Each exception needs a reason, which the
 report prints. Unknown keys stop the run.
 A table declared global is still reported when a runtime role can read it
 (medium) or change it (high), because every tenant shares its rows.
+
+More keys: `ownRowTables` names global tables of which a runtime role may read
+its caller's own row, with the condition its policies must have. The analyzer
+checks the policies and does not trust the entry. `audit` names the audit table and
+the writes that need no event. `erasure` names the role that erases tenants and
+the tables that stay. `regressionTests` maps each fixed defect to its test.
 
 To accept a finding, copy its exact id from the report:
 

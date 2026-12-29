@@ -27,8 +27,9 @@ describe('pnpm assurance', () => {
     expect(first.code).toBe(0);
     const report = JSON.parse(first.out) as AssuranceReport;
     expect(report).toMatchObject({ format: 'tenentis-assurance/1', verdict: 'held', blocking: [] });
-    expect(new Set(report.scenarios.map((s) => s.family)).size).toBe(13);
+    expect(new Set(report.scenarios.map((s) => s.family)).size).toBe(15);
     expect(report.policies).not.toHaveLength(0);
+    expect(report.controls.map((c) => c.status).filter((s) => s !== 'PASS')).toEqual(pooler.TENENTIS_ASSURANCE_POOLER_URL ? [] : ['NOT APPLICABLE']);
     expect(report.limitations).not.toHaveLength(0);
     const files = (await Promise.all(['evidence.json', 'evidence.md'].map((f) => readFile(join(dir, f), 'utf8')))).join();
     expect(files).not.toContain(new URL(adminUrl()).password);

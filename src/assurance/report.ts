@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Timing } from './benchmark.ts';
 import type { AssuranceConfig, Severity } from './config.ts';
+import { evaluateControls, type ControlInput, type ControlResult } from './controls.ts';
 import { applyAcceptances, blockingFindings, type Finding, type PolicyCoverage } from './policy-analyzer.ts';
 import type { ScenarioResult, ScenarioStatus } from './scenario.ts';
 
@@ -32,6 +33,8 @@ export interface ReportInput {
   readonly findings: readonly Finding[];
   readonly scenarios: readonly ScenarioResult[];
   readonly timings: readonly Timing[];
+  /** What the run inspected, for the list of controls. A command that runs a part passes that part. */
+  readonly controls?: Omit<ControlInput, 'config' | 'findings'>;
   /** Parts of the assurance that this run left out. */
   readonly notRun: readonly string[];
 }
@@ -39,7 +42,8 @@ export interface ReportInput {
 /** held: everything that ran held. incomplete: nothing was violated, but some checks gave no answer. */
 export type Verdict = 'held' | 'violated' | 'incomplete';
 
-export interface AssuranceReport extends Omit<ReportInput, 'config' | 'startedAt' | 'finishedAt'> {
+export interface AssuranceReport extends Omit<ReportInput, 'config' | 'controls' | 'startedAt' | 'finishedAt'> {
+  readonly controls: readonly ControlResult[];
   readonly format: 'tenentis-assurance/1';
   readonly verdict: Verdict;
   readonly startedAt: string;
@@ -64,14 +68,17 @@ const digest = (value: unknown): string => createHash('sha256').update(JSON.stri
 const count = (scenarios: readonly ScenarioResult[], status: ScenarioStatus): number => scenarios.filter((s) => s.status === status).length;
 
 export function buildReport(input: ReportInput, today = input.finishedAt): AssuranceReport {
-  const { config, startedAt, finishedAt, ...rest } = input;
+  const { config, controls: inspected, startedAt, finishedAt, ...rest } = input;
   const findings = applyAcceptances(input.findings, config, today);
-  const blocking = [...blockingFindings(findings, config.failOn).map((f) => f.id), ...input.scenarios.filter((s) => s.status === 'violated').map((s) => s.id)];
-  const open = count(input.scenarios, 'inconclusive') + count(input.scenarios, 'not-tested');
+  const controls = inspected ? evaluateControls({ config, findings, ...inspected }) : [];
+  const blocking = [...new Set([...blockingFindings(findings, config.failOn).map((f) => f.id), ...input.scenarios.filter((s) => s.status === 'violated').map((s) => s.id),
+    ...controls.filter((c) => c.status === 'FAIL').flatMap((c) => c.because)])];
+  const open = count(input.scenarios, 'inconclusive') + count(input.scenarios, 'not-tested') + controls.filter((c) => c.status === 'INCOMPLETE').length;
   return {
     format: 'tenentis-assurance/1',
     verdict: blocking.length > 0 ? 'violated' : open > 0 ? 'incomplete' : 'held',
     ...rest,
+    controls,
     findings,
     startedAt: startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
@@ -80,6 +87,7 @@ export function buildReport(input: ReportInput, today = input.finishedAt): Assur
     outcomeDigest: digest([
       findings.map((f) => [f.id, f.severity, Boolean(f.accepted)]).sort(),
       input.scenarios.map((s) => [s.id, s.status]).sort(),
+      controls.map((c) => [c.id, c.status]),
       input.coverage.map((c) => [c.table, c.role, c.command, c.verdict]),
     ]),
     blocking,
@@ -114,6 +122,10 @@ export function formatText(r: AssuranceReport): string {
     lines.push(`${family}: ${count(of, 'held')}/${of.length} held`);
     for (const s of of.filter((x) => x.status !== 'held')) lines.push(`  [${s.status}] ${s.title} (${s.id})`, `      ${s.observed}`);
   }
+  if (r.controls.length > 0) {
+    lines.push('', 'Controls:');
+    for (const c of r.controls) lines.push(`  ${c.status.padEnd(14)}  ${c.title} (${c.inspected})`, ...c.because.map((id) => `                    ${id}`));
+  }
   if (r.timings.length > 0) lines.push('', ...r.timings.map((t) => `${t.name}: p50 ${t.p50Ms} ms, p95 ${t.p95Ms} ms (${t.samples} samples)`));
   for (const n of r.notRun) lines.push('', `Not run: ${n}`);
   lines.push('', summary(r), VERDICT_TEXT[r.verdict], r.limitations[0]!);
@@ -144,6 +156,7 @@ export function formatMarkdown(r: AssuranceReport): string {
       ['Commit', `${r.tool.commit ?? 'unknown'}${r.tool.uncommittedChanges ? ' with uncommitted changes' : ''}`],
       ['Command', r.command], ['Config digest', r.configDigest], ['Outcome digest', r.outcomeDigest],
     ]),
+    ...(r.controls.length > 0 ? ['## Controls', '', ...table(['Result', 'Control', 'Inspected', 'Because of'], r.controls.map((c) => [c.status, c.title, c.inspected, c.because.join(', ')]))] : []),
     '## Tenant tables', '', ...table(['Table', 'Policy analysis', 'Attack scenarios'], tables),
     '## Findings', '',
     ...table(['Severity', 'Finding', 'Evidence', 'Fix'], r.findings.map((f) => [f.accepted ? `accepted (${f.severity})` : f.severity, `${f.summary}. ${f.why}`, f.evidence,

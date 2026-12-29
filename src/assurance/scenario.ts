@@ -6,7 +6,8 @@ export type ScenarioStatus = 'held' | 'violated' | 'inconclusive' | 'not-tested'
 
 export type ScenarioFamily =
   | 'read' | 'insert' | 'update' | 'delete' | 'missing-context' | 'invalid-context' | 'context-switch'
-  | 'cross-tenant-reference' | 'privileged-role' | 'connection-reuse' | 'api' | 'async' | 'background-job';
+  | 'cross-tenant-reference' | 'privileged-role' | 'connection-reuse' | 'api' | 'async' | 'background-job'
+  | 'route-access' | 'production-config';
 
 export interface ScenarioResult {
   /** Stable across runs: no random ids. */
