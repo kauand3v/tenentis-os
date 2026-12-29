@@ -14,7 +14,8 @@
     "tenentis.subjects": "id = tenentis.current_subject_id()"
   },
   "runtimeRoles": [
-    "tenentis_app"
+    "tenentis_app",
+    "tenentis_eraser"
   ],
   "crossTenantRoles": [
     {
@@ -37,6 +38,18 @@
         "tenentis.audit_events"
       ],
       "reason": "Audited platform provisioning; no grants on module tables."
+    },
+    {
+      "role": "tenentis_members",
+      "access": "write",
+      "tables": [
+        "tenentis.tenants",
+        "tenentis.subjects",
+        "tenentis.memberships",
+        "tenentis.invitations",
+        "tenentis.audit_events"
+      ],
+      "reason": "Member management. Bound to the tenant in the context like the application role; listed here because it registers new identities in the shared subjects table. Proven by tests/integration/member-management.test.ts."
     }
   ],
   "tenantContextExpressions": [
@@ -59,6 +72,8 @@
       "src/identity/adapters/oidc-token-verifier.ts": "Authentication adapter; verifies tokens.",
       "src/identity/adapters/static-token-verifier.ts": "Development-only authentication adapter.",
       "src/tenancy/provisioning.ts": "Audited provisioning on the admin role.",
+      "src/tenancy/invitation-acceptance.ts": "Joining by invitation: the caller is not a member yet, so there is no authorized context. Policies and triggers of 0005 limit it.",
+      "src/tenancy/erasure.ts": "Deletes one archived tenant on the eraser role; the policies enforce tenant, state and waiting period.",
       "src/demo/isolation-evidence.ts": "Demo on synthetic data; refuses production.",
       "src/cli/demo-isolation.ts": "Creates the disposable demo database.",
       "src/cli/seed-dev.ts": "Development seed on the admin role.",
@@ -72,7 +87,33 @@
       "src/db/check.ts": "Operational checks as the migrator role: reads catalogs and statistics only, never tenant rows."
     }
   },
-  "migrationsReviewedThrough": null,
+  "migrationsReviewedThrough": "0003",
   "failOn": "high",
-  "accepted": []
+  "accepted": [
+    {
+      "id": "privilege-added:0005_tenant_lifecycle.sql:tenentis.audit_events/tenentis_members",
+      "reason": "Declared in crossTenantRoles; the role is bound to the tenant in the context, proven by tests/integration/member-management.test.ts.",
+      "expires": "2027-06-30"
+    },
+    {
+      "id": "privilege-added:0005_tenant_lifecycle.sql:tenentis.memberships/tenentis_members",
+      "reason": "Declared in crossTenantRoles; the role is bound to the tenant in the context, proven by tests/integration/member-management.test.ts.",
+      "expires": "2027-06-30"
+    },
+    {
+      "id": "privilege-added:0005_tenant_lifecycle.sql:tenentis.subjects/tenentis_members",
+      "reason": "Declared in crossTenantRoles; the role is bound to the tenant in the context, proven by tests/integration/member-management.test.ts.",
+      "expires": "2027-06-30"
+    },
+    {
+      "id": "privilege-added:0005_tenant_lifecycle.sql:tenentis.tenants/tenentis_members",
+      "reason": "Declared in crossTenantRoles; the role is bound to the tenant in the context, proven by tests/integration/member-management.test.ts.",
+      "expires": "2027-06-30"
+    },
+    {
+      "id": "guard-function-changed:0005_tenant_lifecycle.sql:tenentis.enforce_tenant_lifecycle()",
+      "reason": "The rewrite adds states and archived_at; it still refuses every transition that is not listed, proven by tests/integration/tenant-lifecycle.test.ts.",
+      "expires": "2027-06-30"
+    }
+  ]
 }

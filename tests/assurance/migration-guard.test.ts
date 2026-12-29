@@ -50,7 +50,7 @@ describe('migration guard', () => {
       SELECT tenentis.apply_tenant_isolation('tenentis.tasks');
       DROP POLICY tenant_isolation ON ${C};
       CREATE POLICY tenant_isolation ON ${C} FOR ALL TO tenentis_app
-        USING (tenant_id = tenentis.current_tenant_id()) WITH CHECK (tenant_id = tenentis.current_tenant_id());`, { migrationsReviewedThrough: '0004' });
+        USING (tenant_id = tenentis.current_tenant_id()) WITH CHECK (tenant_id = tenentis.current_tenant_id());`, { migrationsReviewedThrough: '0005' });
     expect(findings).toEqual([]);
     expect(migrations).toEqual(['0099_change.sql']);
   });
@@ -59,6 +59,12 @@ describe('migration guard', () => {
     const { findings } = await guard('SELECT 1;');
     const open = applyAcceptances(findings, config).filter((f) => !f.accepted && ['critical', 'high', 'medium'].includes(f.severity));
     expect(open).toEqual([]);
+  });
+
+  it('shows the new roles of 0005 and 0006 to whoever reviews them for the first time', async () => {
+    const { findings } = await guard('SELECT 1;', { migrationsReviewedThrough: '0004' });
+    const high = findings.filter((f) => f.severity === 'high').map((f) => f.object);
+    expect(high).toEqual(expect.arrayContaining(['tenentis.memberships/tenentis_members', 'tenentis.subjects/tenentis_members']));
   });
 
   it('compares only migrations after migrationsReviewedThrough', async () => {

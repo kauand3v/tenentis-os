@@ -49,7 +49,7 @@ describe('membership authorization', () => {
     await expect(extra.contextFor(extra.alice, extra.tenantA)).resolves.toBeTruthy();
     await extra.provisioning.setTenantStatus(extra.tenantA.id, 'archived');
     await expect(extra.contextFor(extra.alice, extra.tenantA)).rejects.toMatchObject({ reason: 'tenant is archived' });
-    await expect(extra.provisioning.setTenantStatus(extra.tenantA.id, 'active')).rejects.toMatchObject({ code: '23514' });
+    await expect(extra.provisioning.setTenantStatus(extra.tenantA.id, 'active')).rejects.toMatchObject({ code: 'invalid_transition', status: 409 });
   });
 
   it('an unknown identity is rejected', async () => {

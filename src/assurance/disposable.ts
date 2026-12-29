@@ -5,6 +5,7 @@ import { runBootstrap } from '../db/bootstrap.ts';
 import { MIGRATIONS_DIR, runMigrations } from '../db/migrate.ts';
 import { createPool } from '../db/pools.ts';
 import { withTenantTransaction } from '../db/tenant-transaction.ts';
+import { createInvitation } from '../tenancy/members.ts';
 import { defineField } from '../extensions/repository.ts';
 import { MembershipAuthorizer } from '../identity/authorizer.ts';
 import { createTrustedPrincipal, type TrustedPrincipal } from '../identity/principal.ts';
@@ -22,6 +23,9 @@ export interface DisposableDatabase {
   readonly appDirect: string;
   readonly authz: string;
   readonly admin: string;
+  readonly members: string;
+  readonly worker: string;
+  readonly eraser: string;
 }
 
 function withDatabase(url: string, database: string, user?: string, password?: string, via?: string): string {
@@ -63,7 +67,7 @@ export async function withDisposableDatabase<T>(
   await onServer(`CREATE DATABASE ${database}`);
   try {
     const pw = (): string => randomBytes(24).toString('base64url');
-    const passwords = { migrator: pw(), app: pw(), authz: pw(), admin: pw() };
+    const passwords = { migrator: pw(), app: pw(), authz: pw(), admin: pw(), members: pw(), worker: pw(), eraser: pw() };
     const privileged = withDatabase(adminUrl, database);
     await runBootstrap(privileged, passwords);
     const migrator = withDatabase(adminUrl, database, 'tenentis_migrator', passwords.migrator);
@@ -75,6 +79,9 @@ export async function withDisposableDatabase<T>(
       appDirect: withDatabase(adminUrl, database, 'tenentis_app', passwords.app),
       authz: withDatabase(adminUrl, database, 'tenentis_authz', passwords.authz, options.poolerUrl),
       admin: withDatabase(adminUrl, database, 'tenentis_admin', passwords.admin, options.poolerUrl),
+      members: withDatabase(adminUrl, database, 'tenentis_members', passwords.members, options.poolerUrl),
+      worker: withDatabase(adminUrl, database, 'tenentis_worker', passwords.worker, options.poolerUrl),
+      eraser: withDatabase(adminUrl, database, 'tenentis_eraser', passwords.eraser, options.poolerUrl),
     });
   } finally {
     await onServer(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
@@ -100,10 +107,11 @@ export const syntheticPrincipal = (externalId: string): TrustedPrincipal =>
   createTrustedPrincipal({ issuer: ISSUER, subject: externalId, verifiedBy: 'assurance' });
 
 /** Two tenants with one owner each and at least one row in every current tenant table. */
-export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 'authz' | 'admin'>): Promise<SyntheticWorld> {
+export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 'authz' | 'admin' | 'members'>): Promise<SyntheticWorld> {
   const app = createPool('app', { connectionString: db.app, max: 1 });
   const authz = createPool('authz', { connectionString: db.authz, max: 1 });
   const admin = createPool('admin', { connectionString: db.admin, max: 1 });
+  const members = createPool('members', { connectionString: db.members, max: 1 });
   try {
     const provisioning = new TenantProvisioning(admin, 'isolation-assurance');
     const authorizer = new MembershipAuthorizer(authz);
@@ -121,10 +129,11 @@ export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 
         await contacts.addNote(scope, contact.id, `Synthetic note ${label}`);
         await recordAuditEvent(scope, { eventType: 'assurance.seeded' });
       });
+      await withTenantTransaction(members, context, (scope) => createInvitation(scope, { role: 'viewer' }));
       return { tenantId: tenant.id, subjectId: subject.id, principal, context };
     };
     return { a: await seed('a'), b: await seed('b') };
   } finally {
-    await Promise.all([app.end(), authz.end(), admin.end()]);
+    await Promise.all([app.end(), authz.end(), admin.end(), members.end()]);
   }
 }

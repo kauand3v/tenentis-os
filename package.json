@@ -23,6 +23,7 @@
     "dev:serve": "node src/cli/serve.ts",
     "demo:isolation": "node src/cli/demo-isolation.ts",
     "assurance": "node src/cli/assurance.ts",
+    "tenant": "node src/cli/tenant.ts",
     "env:init": "node src/cli/env-init.ts"
   },
   "dependencies": {

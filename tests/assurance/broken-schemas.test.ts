@@ -56,6 +56,10 @@ const CASES: Broken[] = [
     findings: ['medium global-table-reachable:tenentis.subjects'], violated: [],
   },
   {
+    name: 'an erasure policy that forgets the tenant', sql: `ALTER POLICY tenant_erasure ON ${T} USING (tenentis.tenant_is_erasable(tenant_id))`,
+    findings: [`medium policy-unproven:${T}:tenant_erasure:USING`], violated: [],
+  },
+  {
     name: 'TRUNCATE granted', sql: 'GRANT TRUNCATE ON tenentis.contact_notes TO tenentis_app',
     findings: ['critical truncate-granted:tenentis.contact_notes:tenentis_app'], violated: ['privileged-role:tenentis_app:truncate'],
   },
@@ -162,7 +166,7 @@ describe('schemas broken on purpose', () => {
     expect(analysis.findings.filter((f) => !['low', 'info'].includes(f.severity))).toEqual([]);
     expect(analysis.coverage.filter((c) => ['open', 'unproven'].includes(c.verdict))).toEqual([]);
     expect(scenarios.filter((s) => s.status !== 'held')).toEqual([]);
-    expect(analysis.tenantTables).toHaveLength(6);
+    expect(analysis.tenantTables).toHaveLength(7);
   });
 
   it('a restrictive tenant policy makes an open permissive one safe', async () => {
