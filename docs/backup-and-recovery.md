@@ -1,8 +1,9 @@
 # Backup and recovery
 
-**Status:** the logical backup and restore below was exercised on a local
-PostgreSQL 16 server with seed data. Point-in-time recovery, managed-service
-backups, encryption, retention and large volumes were not tested.
+**Status:** the logical backup and restore below, a point-in-time recovery and a
+failover to a streaming standby were exercised with local PostgreSQL 16 containers
+and very little data. Managed-service backups, encryption, retention, automatic
+failover and large volumes were not tested.
 
 ## Drill
 
@@ -14,9 +15,13 @@ set -a; . ./.env; set +a
 It dumps the local development database, restores it under a new name, runs the
 bootstrap there, compares row counts per table, compares isolation guarantees
 with `pnpm assurance compare`, analyzes the restored policies, and drops the
-copy. It refuses non-local servers. It needs `psql`, `pg_dump` and `pg_restore`
+copy. It also runs `pnpm db:check` on the copy. It refuses non-local servers. It needs `psql`, `pg_dump` and `pg_restore`
 of the server's major version or newer. Bootstrap sets the role passwords from
 `.env` again.
+
+`./scripts/recovery-drill.sh` starts its own containers, kills a primary while
+writing, promotes the standby, and recovers a base backup plus archived WAL to a
+moment between two writes. Results: [DATABASE_RELIABILITY](v020/DATABASE_RELIABILITY.md).
 
 ## What is specific to this schema
 
@@ -26,12 +31,15 @@ of the server's major version or newer. Bootstrap sets the role passwords from
    dump file, as the most sensitive data you have.
 2. **Never use `pg_dump --enable-row-security`** to get past that error. It
    would write a dump without the rows the role cannot see.
-3. **Roles are not in the dump.** On a new server the four roles must exist
+3. **Roles are not in the dump.** On a new server the seven `tenentis_*` roles must exist
    before the restore, because policies and grants name them.
 4. **Run `pnpm db:bootstrap` after the restore.** Connect rights on the
    database and per-database role timeouts are not in a `pg_dump` file.
-5. **Check isolation before traffic returns:** `pnpm assurance analyze` on the
-   restored database, exit code 0.
+5. **Check isolation before traffic returns:** `pnpm assurance analyze` and
+   `pnpm db:check` on the restored database, exit code 0.
+6. **Repeat erasures.** A backup brings back tenants that were erased after it was
+   made. Compare the erasures since then (`core.tenant.erased` in the damaged
+   database, or your own record) and erase them again.
 
 ## Recovery order
 

@@ -48,6 +48,15 @@ expect "acme record id through globex route is not found" 404 -H "authorization:
 expect "bob cannot delete acme record" 404 -X DELETE -H "authorization: Bearer $TOKEN_BOB" "$BASE/v1/tenants/$GLOBEX/contacts/$ID"
 expect "acme record still exists" 200 -H "authorization: Bearer $TOKEN_ALICE" "$BASE/v1/tenants/$ACME/contacts/$ID"
 
+# The worker container executes what the API queued.
+expect "a background job is accepted" 202 -H "authorization: Bearer $TOKEN_ALICE" -H 'content-type: application/json' \
+  -d "{\"contacts\":[{\"displayName\":\"$NAME-job\"}]}" "$BASE/v1/tenants/$ACME/contact-imports"
+for _ in $(seq 20); do
+  curl -s -H "authorization: Bearer $TOKEN_ALICE" "$BASE/v1/tenants/$ACME/contacts?sort=-created" | grep -q "$NAME-job" && done_=1 && break
+  sleep 0.5
+done
+if [[ "${done_:-0}" == 1 ]]; then echo "ok   the worker executed it"; else echo "FAIL the worker did not execute the job"; fail=1; fi
+
 rm -f /tmp/tenentis-smoke-body
 if [[ $fail -ne 0 ]]; then echo "smoke test FAILED"; exit 1; fi
 echo "smoke test passed"

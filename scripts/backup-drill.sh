@@ -40,4 +40,7 @@ snapshot "$source_url" > "$work/before.json"
 snapshot "$copy_url" > "$work/after.json"
 node src/cli/assurance.ts compare "$work/before.json" "$work/after.json" | tail -n 3
 TENENTIS_ASSURANCE_DATABASE_URL="$copy_url" node src/cli/assurance.ts analyze | tail -n 3
+echo "6. operational checks"
+migrator_url="${TENENTIS_MIGRATOR_DATABASE_URL:?URL of the migrator role is required}"
+TENENTIS_MIGRATOR_DATABASE_URL="${migrator_url%/*}/$copy" node src/cli/check.ts
 echo "drill passed"
