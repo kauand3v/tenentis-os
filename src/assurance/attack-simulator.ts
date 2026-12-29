@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { refuseDeclaredProduction } from '../config/runtime-mode.ts';
 import { connectionHost } from '../db/target-host.ts';
 import { tenantKey, tenantTables, type CatalogSnapshot, type ConstraintInfo, type RelationInfo } from './catalog.ts';
 import type { AssuranceConfig } from './config.ts';
@@ -40,7 +41,7 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 /** Attacks and disposable databases are limited to this machine. A tunnel to another one cannot be recognised. */
 export function assertLocalTarget(url: string): void {
-  if (process.env.NODE_ENV === 'production') throw new Error('refusing to run isolation attacks with NODE_ENV=production');
+  refuseDeclaredProduction('isolation attacks');
   const host = connectionHost(url);
   if (!LOOPBACK.has(host)) throw new Error(`refusing to run isolation attacks against non-local host "${host}"`);
 }

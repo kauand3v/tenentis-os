@@ -15,7 +15,12 @@
 | `PostgreSQL 14 or newer is required` | Old server | use PostgreSQL 14 to 18 |
 | `self-signed certificate in certificate chain` during `docker compose build` | TLS-intercepting proxy | `cp <your CA bundle> docker/extra-ca.local.pem` and `export TENENTIS_EXTRA_CA_FILE=./docker/extra-ca.local.pem` |
 | `additional privileges requested: pass "--allow=fs.read=..."` | Build secret file outside the project directory | keep `TENENTIS_EXTRA_CA_FILE` inside the project (see previous row) |
-| `StaticTokenVerifier must not be used in production` | `NODE_ENV=production` with the dev server | intended; set `TENENTIS_AUTH=oidc` (see `authentication.md`) |
+| `tenentis server refused to start: insecure or incomplete configuration` on your own machine | `NODE_ENV` is not set, which means production; a `.env` from before 2026-12-29 lacks it | add `NODE_ENV=development` to `.env` and load it again |
+| the same message on a deployed server | a production requirement is missing | fix each listed variable ([configuration.md](configuration.md#runtime-mode-and-production-requirements)); do not switch to `development` |
+| `The server does not support SSL connections` | PostgreSQL or the pooler has TLS off | enable TLS there |
+| `Hostname/IP does not match certificate's altnames` | the host in the URL is not in the server certificate | use a name the certificate covers |
+| `self-signed certificate` or `unable to verify the first certificate` at startup | the certificate authority is not known to Node.js | add `&sslrootcert=/path/ca.pem` to the URL, or set `NODE_EXTRA_CA_CERTS` |
+| `PostgreSQL reports an unencrypted connection` | the pooler forwards in plain text | enable `server_tls_sslmode = verify-full` in PgBouncer |
 | `TENENTIS_OIDC_... is set but TENENTIS_AUTH is not "oidc"` | OIDC settings without selecting the mode | set `TENENTIS_AUTH=oidc` or unset the variable |
 | `OIDC discovery failed` or `names a different issuer` at startup | provider unreachable, or `TENENTIS_OIDC_ISSUER` differs from the published `issuer` (often a trailing slash) | copy `issuer` from the provider's discovery document exactly |
 | API returns 401 for a token from your provider | wrong `aud`, `iss`, `alg` or `typ`, expired, or an opaque or ID token | decode the token locally and compare it with `authentication.md` |

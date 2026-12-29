@@ -37,14 +37,14 @@ PostgreSQL roles are cluster-wide, so disposable mode resets the passwords of
 the `tenentis_*` roles on that server; use a throwaway server (`postgres-test`
 is one). Non-local hosts are refused. PostgreSQL 14 or newer is required.
 
-The full security gate (100 integration tests) is `pnpm test:tenant`.
+The full security gate (128 integration tests) is `pnpm test:tenant`.
 
 ## Path B: the reference API in containers (optionally through PgBouncer)
 
 ```bash
 export TENENTIS_API_DB_HOST=pgbouncer TENENTIS_API_DB_PORT=6432   # omit both to connect directly
 docker compose --profile app --profile pgbouncer up -d --build --wait
-./scripts/smoke-api.sh             # 10 checks: health, 401, create, list, cross-tenant 403/404, spoofed header
+./scripts/smoke-api.sh             # 11 checks: production refusal, health, 401, create, list, cross-tenant 403/404, spoofed header
 ```
 
 The `setup` container runs bootstrap, migrations and the idempotent seed (tenants
@@ -86,7 +86,7 @@ See `docs/troubleshooting.md`.
 
 ## Not included
 
-The quickstart uses `StaticTokenVerifier`, which is development-only and refuses
-`NODE_ENV=production`. To use an identity provider, see `docs/authentication.md`.
+The quickstart runs with `NODE_ENV=development` (from `.env` and the compose file)
+and uses `StaticTokenVerifier`, which is refused in production. To use an identity provider, see `docs/authentication.md`.
 There is no deployment configuration, no backups or monitoring. See
 `docs/deployment.md`.

@@ -33,6 +33,7 @@ or copy code from InstallPass or any other repository.
 | Example module "contacts" | `src/modules/contacts/`, migration 0003 | Reference only, tested |
 | Request boundary + node:http API | `src/http/` | Implemented, tested |
 | OIDC access token verifier | `src/identity/adapters/oidc-token-verifier.ts`, `verifier-from-env.ts` | Implemented, tested with a local issuer; not tested with a hosted provider |
+| Production startup gate | `src/config/runtime-mode.ts`, `src/config/startup-gate.ts` | Implemented, tested over real TLS; trusts `NODE_ENV`, cannot see encryption at rest |
 | Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
 | Isolation evidence demo (`pnpm demo:isolation`) | `src/demo/isolation-evidence.ts`, `src/cli/demo-isolation.ts` | Demo only, tested |
 | Isolation assurance tools (`pnpm assurance`) | `src/assurance/`, `src/cli/assurance.ts`, `assurance.config.json` | Implemented, tested, in CI |

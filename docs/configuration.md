@@ -19,9 +19,44 @@ take precedence.
 | API / `pnpm dev:serve` | `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL`, and `TENENTIS_DEV_TOKENS` or `TENENTIS_AUTH=oidc` with `TENENTIS_OIDC_*` | migrator, admin, superuser URLs |
 | `pnpm dev:seed`, provisioning | `TENENTIS_ADMIN_DATABASE_URL` | superuser URL |
 
+The API needs a runtime mode before anything else: see
+[Runtime mode](#runtime-mode-and-production-requirements).
+
 At startup, `assertPoolRole` checks that each pool connects as its expected
 role and that the role has no elevated attributes. A wrong URL stops the
 process.
+
+## Runtime mode and production requirements
+
+`NODE_ENV` must be exactly `production`, `development` or `test`. **Unset or
+empty means production**, and any other value is refused. `src/config/runtime-mode.ts`
+is the only place that reads it. `.env.example` sets `development`.
+
+In production `src/cli/serve.ts` exits with code 1, before it opens a database
+connection or a port, unless all of this holds. It lists every problem at once
+and names variables, never values.
+
+| Requirement | Setting |
+|---|---|
+| Provider authentication only | `TENENTIS_AUTH=oidc`; `TENENTIS_DEV_TOKENS` and `TENENTIS_DEV_ALLOW_NON_LOOPBACK` not set |
+| A hosted issuer | `TENENTIS_OIDC_ISSUER`: https, not this machine, no credentials, query or fragment. `TENENTIS_OIDC_JWKS_URI`, if set: https, not this machine, no credentials |
+| An audience | `TENENTIS_OIDC_AUDIENCE` |
+| Verified database TLS | `sslmode=verify-full`, exactly once, in the app and authz URLs. Every other mode is refused, also `require` and `verify-ca` |
+| No global bypass | `NODE_TLS_REJECT_UNAUTHORIZED` not set |
+
+A private certificate authority goes in the URL (`&sslrootcert=/path/ca.pem`) or
+in `NODE_EXTRA_CA_CERTS`. Then, still before it listens, the server fetches the
+provider's discovery document (unless the keys URL is set), checks both database
+roles, and asks PostgreSQL whether each session is encrypted. That last check
+catches a pooler that forwards in plain text over a network. A pooler on the
+database machine itself (Unix socket or loopback) is accepted.
+
+`db:migrate` and `db:bootstrap` apply the database rows of the table to their own URL.
+Outside production the server needs none of this, but it listens on this machine
+only, unless `TENENTIS_DEV_ALLOW_NON_LOOPBACK=1`.
+
+An application that embeds the library instead of running `serve.ts` must call
+`assertSecureServerConfig()` and `assertEncryptedSession()` itself.
 
 ## Variables
 
@@ -55,7 +90,8 @@ in `postgres://` URLs.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TENENTIS_AUTH` | `static` | `static` (development tokens) or `oidc` |
+| `NODE_ENV` | unset = `production` | `production`, `development` or `test`; see above |
+| `TENENTIS_AUTH` | `static` outside production | `static` (development tokens) or `oidc`; production requires `oidc` |
 | `TENENTIS_OIDC_ISSUER` | required for `oidc` | exact issuer, https |
 | `TENENTIS_OIDC_AUDIENCE` | required for `oidc` | `aud` value of this API |
 | `TENENTIS_OIDC_JWKS_URI` | from discovery | signing keys URL |
@@ -64,7 +100,7 @@ in `postgres://` URLs.
 | `TENENTIS_DEV_TOKENS` | required for `static` | comma-separated `token:issuer:subject`; tokens at least 24 characters |
 | `PORT` | 3000 | listen port |
 | `HOST` | 127.0.0.1 | listen address (the container uses 0.0.0.0) |
-| `NODE_ENV` | unset | `production` makes the dev verifier and `env:init` refuse to run |
+| `TENENTIS_DEV_ALLOW_NON_LOOPBACK` | unset | `1` lets a development server listen on other addresses. Only where something else limits access; Compose sets it because it publishes the port on 127.0.0.1 |
 
 ### Tests and demo
 

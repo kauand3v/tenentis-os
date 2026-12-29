@@ -1,4 +1,5 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type RequestListener, type Server } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK, type JWTPayload } from 'jose';
 
@@ -23,13 +24,21 @@ export interface TokenOverrides {
   key?: SigningKey;
 }
 
+/** Serves the issuer over https under `hostname`, which the client must resolve to loopback. */
+export interface IssuerTls {
+  readonly key: string;
+  readonly cert: string;
+  readonly hostname: string;
+}
+
 /**
- * A real OIDC issuer on loopback: serves discovery and JWKS over HTTP and signs
+ * A real OIDC issuer on loopback: serves discovery and JWKS over HTTP(S) and signs
  * tokens with real keys. Only the login pages are missing. The mutable fields
  * let a test rotate keys or break an endpoint.
  */
 export class LocalIssuer {
   readonly #server: Server;
+  readonly #origin: string;
   key: SigningKey;
   published: SigningKey[];
   /** Merged over the valid discovery document. */
@@ -38,15 +47,16 @@ export class LocalIssuer {
   jwksStatus = 200;
   jwksRequests = 0;
 
-  private constructor(server: Server, key: SigningKey) {
+  private constructor(server: Server, key: SigningKey, origin: string) {
     this.#server = server;
+    this.#origin = origin;
     this.key = key;
     this.published = [key];
   }
 
-  static async start(): Promise<LocalIssuer> {
+  static async start(tls?: IssuerTls): Promise<LocalIssuer> {
     let issuer: LocalIssuer;
-    const server = createServer((req, res) => {
+    const listener: RequestListener = (req, res) => {
       const json = (status: number, body: unknown): void => {
         res.writeHead(status, { 'content-type': 'application/json', location: `${issuer.url}/elsewhere` });
         res.end(JSON.stringify(body));
@@ -59,14 +69,15 @@ export class LocalIssuer {
         return json(issuer.jwksStatus, { keys: issuer.published.map((k) => k.publicJwk) });
       }
       return json(404, {});
-    });
-    issuer = new LocalIssuer(server, await signingKey('key-1'));
+    };
+    const server = tls ? createTlsServer({ key: tls.key, cert: tls.cert }, listener) : createServer(listener);
+    issuer = new LocalIssuer(server, await signingKey('key-1'), tls ? `https://${tls.hostname}` : 'http://127.0.0.1');
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     return issuer;
   }
 
   get url(): string {
-    return `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
+    return `${this.#origin}:${(this.#server.address() as AddressInfo).port}`;
   }
 
   async token(subject: string, overrides: TokenOverrides = {}): Promise<string> {

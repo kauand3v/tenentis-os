@@ -13,8 +13,8 @@ pnpm test           # all of the above, in order
 
 | Project | Files | Tests | Needs |
 |---|---|---|---|
-| `unit` | `tests/unit/*.test.ts` (9) | 161 | nothing |
-| `tenant-security` | `tests/integration/*.test.ts` (13) | 118 | a disposable PostgreSQL 14+ server |
+| `unit` | `tests/unit/*.test.ts` (10) | 194 | nothing |
+| `tenant-security` | `tests/integration/*.test.ts` (14) | 128 | a disposable PostgreSQL 14+ server, `openssl` |
 | `assurance` | `tests/assurance/*.test.ts` (4) | 51 | the same server; files run one after another |
 
 Integration files: `tenant-isolation`, `authorization`, `context-pooling`,
@@ -77,7 +77,8 @@ TENENTIS_TEST_DATABASE_ADMIN_URL=postgres://postgres:pw@127.0.0.1:5517/postgres 
 - `pnpm assurance gate` tests isolation and writes an evidence report
   ([assurance.md](assurance.md)).
 - `scripts/backup-drill.sh` rehearses a local backup and restore.
-- `scripts/smoke-api.sh` runs 10 HTTP checks against the compose API.
+- `scripts/smoke-api.sh` checks that the image refuses to start without
+  configuration, then runs 10 HTTP checks against the compose API.
 
 ## CI
 

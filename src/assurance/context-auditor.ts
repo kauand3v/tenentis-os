@@ -32,7 +32,7 @@ export async function auditContextPropagation(db: Pick<DisposableDatabase, 'app'
   const verifier = new StaticTokenVerifier([
     { token: tokens.a, issuer: a.principal.issuer, subject: a.principal.subject },
     { token: tokens.b, issuer: b.principal.issuer, subject: b.principal.subject },
-  ]);
+  ], { NODE_ENV: 'development' }); // synthetic identities; assertLocalTarget refused production
   const server = createTenentisServer({ boundary: new TenantBoundary({ verifier, authorizer, appPool: app }) });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

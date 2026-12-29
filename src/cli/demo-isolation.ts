@@ -24,6 +24,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
+import { isProduction, refuseDeclaredProduction } from '../config/runtime-mode.ts';
 import { runBootstrap } from '../db/bootstrap.ts';
 import { runMigrations } from '../db/migrate.ts';
 import { ROLE_ENV } from '../db/pools.ts';
@@ -91,7 +92,11 @@ async function runDisposable(adminUrl: string): Promise<EvidenceReport> {
 }
 
 async function main(): Promise<void> {
-  if (process.env.NODE_ENV === 'production') fail('must not run with NODE_ENV=production');
+  try {
+    refuseDeclaredProduction('the isolation demo');
+  } catch (error) {
+    fail((error as Error).message);
+  }
   const json = process.argv.includes('--json');
 
   let report: EvidenceReport;
@@ -99,6 +104,8 @@ async function main(): Promise<void> {
   if (adminUrl) {
     report = await runDisposable(adminUrl);
   } else {
+    // An existing database may be anywhere, so here an unset NODE_ENV counts as production.
+    if (isProduction()) fail('set NODE_ENV=development to add synthetic tenants to an existing database');
     const missing = (['app', 'authz', 'admin'] as const).filter((r) => !process.env[ROLE_ENV[r]]).map((r) => ROLE_ENV[r]);
     if (missing.length > 0) {
       fail(

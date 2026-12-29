@@ -15,7 +15,7 @@ afterEach(async () => {
   await issuer.stop();
 });
 
-const connect = (options: Partial<OidcVerifierOptions> = {}, env: NodeJS.ProcessEnv = {}) =>
+const connect = (options: Partial<OidcVerifierOptions> = {}, env: NodeJS.ProcessEnv = { NODE_ENV: 'test' }) =>
   OidcTokenVerifier.connect({ issuer: issuer.url, audience: AUDIENCE, ...options }, env);
 const bearer = (token: string) => ({ headers: { authorization: `Bearer ${token}` } });
 const now = () => Math.floor(Date.now() / 1000);
@@ -182,6 +182,7 @@ describe('startup', () => {
   it('requires https, except for a loopback issuer outside production', async () => {
     await expect(connect({ issuer: 'http://idp.example' })).rejects.toThrow(/https/);
     await expect(connect({}, { NODE_ENV: 'production' })).rejects.toThrow(/https/);
+    await expect(connect({}, {})).rejects.toThrow(/https/);
     await expect(connect({ issuer: 'not a url' })).rejects.toThrow(/URL/);
   });
 

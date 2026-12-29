@@ -2,9 +2,11 @@
  * Public API of the Tenentis OS foundation.
  */
 export * from './errors.ts';
+export { runtimeMode, isProduction, type RuntimeMode } from './config/runtime-mode.ts';
+export { assertSecureServerConfig, InsecureConfigurationError } from './config/startup-gate.ts';
 export { sql, joinSql, type SqlQuery } from './db/sql.ts';
 export { withTenantTransaction, type TenantDb, type TenantScope } from './db/tenant-transaction.ts';
-export { createPool, assertPoolRole, databaseUrlFromEnv, type DatabaseRole } from './db/pools.ts';
+export { createPool, assertPoolRole, assertEncryptedSession, databaseUrlFromEnv, type DatabaseRole } from './db/pools.ts';
 export { runMigrations, loadMigrations } from './db/migrate.ts';
 export { runBootstrap } from './db/bootstrap.ts';
 export {

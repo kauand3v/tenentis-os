@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey, type JWTVerifyOptions } from 'jose';
+import { isProduction } from '../../config/runtime-mode.ts';
 import { IdentityProviderUnavailableError } from '../../errors.ts';
 import { createTrustedPrincipal, type PrincipalVerifier, type RequestCredentials, type TrustedPrincipal } from '../principal.ts';
 
@@ -101,7 +102,7 @@ function secureUrl(value: string, label: string, env: NodeJS.ProcessEnv): URL {
   if (!URL.canParse(value)) throw new Error(`${label} is not a valid URL`);
   const url = new URL(value);
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (url.protocol === 'https:' || (url.protocol === 'http:' && loopback && env.NODE_ENV !== 'production')) return url;
+  if (url.protocol === 'https:' || (url.protocol === 'http:' && loopback && !isProduction(env))) return url;
   throw new Error(`${label} must use https`);
 }
 

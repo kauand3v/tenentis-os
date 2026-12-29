@@ -113,3 +113,21 @@ export async function assertPoolRole(pool: pg.Pool, role: DatabaseRole): Promise
     throw new Error(`database role ${expected} has elevated attributes; refusing to start`);
   }
 }
+
+/**
+ * Verifies that PostgreSQL itself sees an encrypted connection. The URL check
+ * covers the first hop; this also catches a pooler that forwards to the server
+ * in plain text over a network. A hop inside the server's own machine (Unix
+ * socket or loopback) is accepted.
+ */
+export async function assertEncryptedSession(pool: pg.Pool, role: DatabaseRole): Promise<void> {
+  const { rows } = await pool.query<{ ssl: boolean; local: boolean }>(
+    `SELECT s.ssl,
+            inet_client_addr() IS NULL OR inet_client_addr() <<= '127.0.0.0/8' OR inet_client_addr() = '::1' AS local
+       FROM pg_stat_ssl s WHERE s.pid = pg_backend_pid()`,
+  );
+  const row = rows[0];
+  if (row?.ssl !== true && row?.local !== true) {
+    throw new Error(`PostgreSQL reports an unencrypted connection for pool "${role}"; enable TLS between the pooler and the server`);
+  }
+}
