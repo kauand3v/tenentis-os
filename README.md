@@ -130,7 +130,8 @@ flowchart TB
 | Migrations | `src/db/migrate.ts`, `db/migrations/` | Ordered SQL files, checksums, history validation, advisory lock |
 | Identity | `src/identity/principal.ts`, `authorizer.ts`, `roles.ts` | `TrustedPrincipal`, `PrincipalVerifier` contract, membership authorization, roles and permissions |
 | OIDC verifier | `src/identity/adapters/oidc-token-verifier.ts` | Verifies JWT access tokens of one OpenID Connect provider (signature, algorithm, issuer, audience, expiry) |
-| Dev verifier | `src/identity/adapters/static-token-verifier.ts` | Static bearer tokens for development and tests; refuses `NODE_ENV=production` |
+| Dev verifier | `src/identity/adapters/static-token-verifier.ts` | Static bearer tokens for development and tests; refused in production |
+| Startup gate | `src/config/` | Runtime mode (unset `NODE_ENV` means production); refuses to start in production without OIDC and verified database TLS |
 | Tenancy | `src/tenancy/context.ts`, `provisioning.ts` | Unforgeable authorized context objects; tenant lifecycle, subjects and memberships (audited) |
 | Audit | `src/audit/audit.ts` | Append-only tenant and platform events |
 | Extensions | `src/extensions/` | Field definitions (`text`, `number`, `boolean`, `date`, `enum`), validation, containment filters |
@@ -187,8 +188,8 @@ not acted on (tested).
    the object is branded in-process and cannot be forged from plain data.
    `TENENTIS_AUTH` selects `OidcTokenVerifier` (access tokens from an OpenID
    Connect provider; the login itself happens in the client application) or the
-   default `StaticTokenVerifier`, which is development-only and throws when
-   `NODE_ENV=production`. See [docs/authentication.md](docs/authentication.md).
+   default `StaticTokenVerifier`, which is development-only and refused in
+   production (also when `NODE_ENV` is unset). See [docs/authentication.md](docs/authentication.md).
 2. **Tenant selection.** The tenant id comes from the route
    (`/v1/tenants/:tenantId/...`). Headers such as `X-Tenant-Id` are never read.
    The route value is only a selector.
@@ -463,7 +464,8 @@ of them for local use. Full reference:
 | `TENENTIS_MIGRATOR_DATABASE_URL` | `db:migrate` | migrator connection |
 | `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL` | `dev:serve`, `demo:isolation` | runtime connections |
 | `TENENTIS_ADMIN_DATABASE_URL` | `dev:seed`, `demo:isolation` | provisioning connection |
-| `TENENTIS_AUTH` | `dev:serve` | `static` (default) or `oidc` |
+| `NODE_ENV` | all commands | `production` (also when unset), `development` or `test`; [what production requires](docs/configuration.md#runtime-mode-and-production-requirements) |
+| `TENENTIS_AUTH` | `dev:serve` | `static` (default outside production) or `oidc` |
 | `TENENTIS_DEV_TOKENS` | `dev:serve` | `token:issuer:subject` list for the dev verifier |
 | `TENENTIS_OIDC_ISSUER`, `TENENTIS_OIDC_AUDIENCE` | `dev:serve` | required with `TENENTIS_AUTH=oidc`; optional settings in [docs/authentication.md](docs/authentication.md) |
 | `PORT`, `HOST` | `dev:serve` | listen address (default `127.0.0.1:3000`) |
@@ -565,8 +567,8 @@ pnpm assurance gate # isolation gate with an evidence report
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| `unit` (9 files) | 161 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification |
-| `tenant-security` (13 files) | 118 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, OIDC identities, demo evidence, request log, lost connections, database outage, stall and recovery |
+| `unit` (10 files) | 194 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification, production configuration rules |
+| `tenant-security` (14 files) | 128 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, OIDC identities, demo evidence, request log, lost connections, database outage, stall and recovery, production startup over real TLS |
 | `assurance` (4 files) | 51 | the assurance tools report schemas, roles and migrations that were broken on purpose, and stay quiet on correct ones |
 
 `pnpm assurance gate` analyzes policies, attacks two synthetic tenants, checks
@@ -659,7 +661,8 @@ evaluate a deployment, the minimum before handling real data is:
    it ([docs/authentication.md](docs/authentication.md)).
 2. Separate credentials per role from a secret manager; the app process gets
    only the app and authz URLs.
-3. TLS to PostgreSQL, backups and tested restore, monitoring and alerting.
+3. TLS to PostgreSQL (`sslmode=verify-full`, enforced at startup), encryption at
+   rest with [recorded evidence](docs/deployment.md#encryption-what-the-server-checks-and-what-you-must-prove), backups and tested restore, monitoring and alerting.
 4. `pnpm test:tenant` run against the target PostgreSQL version and pooler.
 
 Checklist and open questions: [docs/deployment.md](docs/deployment.md).
@@ -680,6 +683,7 @@ Checklist and open questions: [docs/deployment.md](docs/deployment.md).
 | Extension fields | Partial | validation and filters exist; no schema versioning or migration of existing values |
 | Module system | Partial | contract and one reference module; no runtime registration of migrations |
 | OIDC access token verification | Partial | `oidc` tests against a local issuer; not tested with a hosted provider |
+| Production startup gate | Verified | `startup-gate` and `production-startup` tests |
 | Login pages, sessions, automatic user creation | Not implemented | the client application runs the login |
 | Isolation assurance tools and CI gate | Verified in CI | `test:assurance`, `pnpm assurance gate` |
 | Signed background jobs | Verified | `tenant-job` tests, gate; no replay protection |

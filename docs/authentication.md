@@ -5,9 +5,11 @@ The server authenticates callers with exactly one `PrincipalVerifier`, chosen by
 
 | `TENENTIS_AUTH` | Verifier | Use |
 |---|---|---|
-| unset or `static` | `StaticTokenVerifier`: opaque tokens from `TENENTIS_DEV_TOKENS` | development and tests; refuses `NODE_ENV=production` |
+| unset or `static` | `StaticTokenVerifier`: opaque tokens from `TENENTIS_DEV_TOKENS` | development and tests; refused in production, which is also what an unset `NODE_ENV` means |
 | `oidc` | `OidcTokenVerifier`: JWT access tokens of one OpenID Connect provider | real users |
 
+In production the server starts only with `oidc`, an https issuer and an audience
+([configuration.md](configuration.md#runtime-mode-and-production-requirements)).
 There is no fallback between them. Setting a `TENENTIS_OIDC_*` variable without
 `TENENTIS_AUTH=oidc` stops the server.
 

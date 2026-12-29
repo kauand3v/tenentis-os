@@ -61,6 +61,8 @@ Rows marked **open** have no sufficient control in this repository.
 | T17 | Timing, planner statistics or execution plans reveal other tenants | none | nothing | **open**, not examined |
 | T18 | Copies outside PostgreSQL: backups, replicas, caches, search, logs. File upload and storage do not exist in this repository, so their isolation is not tested | backup drill for one local server | `scripts/backup-drill.sh` | **open** for everything except that drill |
 | T19 | Token stolen or provider compromised | signature, issuer, audience, expiry | `oidc` against a local issuer | partly: no revocation list; hosted provider not tested |
+| T23 | Server deployed with development defaults: tokens from the environment, public address, plain database connection | startup gate; an unset `NODE_ENV` means production | `startup-gate`, `production-startup` | covered, unless someone sets `NODE_ENV=development` there; was a defect until this change |
+| T24 | Disk, snapshot or backup is copied | none in the application | nothing | **open**: needs encryption at rest, with operator evidence (`../deployment.md`) |
 | T20 | Dependency or CI supply chain | pinned lockfile, two runtime dependencies | nothing | **open** |
 
 ## What the assurance tools themselves could get wrong

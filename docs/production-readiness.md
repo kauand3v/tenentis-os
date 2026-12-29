@@ -1,6 +1,7 @@
 # Production readiness
 
-**Tenentis OS is not production-ready.** Reviewed 2026-12-23. "Complete" means
+**Tenentis OS is not production-ready.** Reviewed 2026-12-23; startup and
+encryption rows updated 2026-12-29. "Complete" means
 implemented here and covered by tests that run locally and are part of the CI
 workflow. It does not mean proven in operation: there is no deployment.
 
@@ -12,6 +13,8 @@ workflow. It does not mean proven in operation: there is no deployment.
 | Database migrations | complete | checksums, history check, lock, migration guard | rollback scripts; forward-only by design |
 | Database failure | complete for one server | bounded waits, recovery without a restart, no partial writes | failover to a replica was not tested |
 | Authentication and OIDC | **partial** | signature, issuer, audience, algorithm and expiry checks, key rotation | test with a hosted provider; early revocation of tokens |
+| Production startup gate | complete | refuses to start without OIDC and verified database TLS; unset `NODE_ENV` means production | a process set to `development` by mistake is not detected; the proxy in front of the API is not checked |
+| Encryption at rest | **missing** | the evidence an operator must provide is listed in [deployment.md](deployment.md#encryption-what-the-server-checks-and-what-you-must-prove) | a deployment to collect it from; the application cannot verify it |
 | Tenant provisioning | **partial** | audited library for tenants, subjects and memberships | operator command or API, invitations, offboarding and data deletion |
 | Observability | **partial** | one JSON line per request, errors to stderr | metrics, tracing, alerts; `/healthz` does not check the database |
 | Backup and restore | **partial** | documented, logical restore rehearsed locally | point-in-time recovery, schedule, encryption, a restore on real infrastructure |

@@ -8,11 +8,12 @@
  * change is audited.
  * Required environment: TENENTIS_ADMIN_DATABASE_URL
  */
+import { isProduction } from '../config/runtime-mode.ts';
 import { createPool, databaseUrlFromEnv } from '../db/pools.ts';
 import { TenantProvisioning, type Tenant } from '../tenancy/provisioning.ts';
 
-if (process.env.NODE_ENV === 'production') {
-  console.error('dev:seed must not run in production');
+if (isProduction()) {
+  console.error('dev:seed must not run in production; set NODE_ENV=development (an unset NODE_ENV means production)');
   process.exit(2);
 }
 

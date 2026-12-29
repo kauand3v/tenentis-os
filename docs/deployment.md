@@ -27,8 +27,11 @@ supported procedure.
 - **Order.** Bootstrap once (privileged, direct), then `db:migrate` as a
   separate step before starting new application versions. Migrations are
   forward-only.
-- **PostgreSQL.** Version 14 to 18 (tested). TLS for client connections
-  (`sslmode=verify-full` in the URLs). Backups with a tested restore
+- **Mode.** Leave `NODE_ENV` unset or set it to `production`. The server then
+  refuses to start without OIDC and verified database TLS
+  ([configuration.md](configuration.md#runtime-mode-and-production-requirements)).
+  Never set `development` on a deployed server: the gate trusts this value.
+- **PostgreSQL.** Version 14 to 18 (tested). `sslmode=verify-full` in every URL. Backups with a tested restore
   (see `backup-and-recovery.md`).
 - **Pooler.** If used, PgBouncer in transaction mode with `auth_query` through a
   dedicated lookup role, not the superuser (see `pgbouncer.md`).
@@ -38,6 +41,31 @@ supported procedure.
   and pooler configuration (a disposable instance of the same setup) before go-live.
 - **Process.** Run as a non-root user (the Dockerfile uses `node`), handle
   `SIGTERM` (the dev server closes and drains its pools).
+
+## Encryption: what the server checks, and what you must prove
+
+| Data path | Checked by the server at startup | Your responsibility |
+|---|---|---|
+| API to PostgreSQL or pooler | yes: certificate chain and host name | the certificate and its renewal |
+| Pooler to PostgreSQL | partly: that it is encrypted, for one connection per pool | that the pooler verifies the server certificate (`server_tls_sslmode = verify-full` in PgBouncer) |
+| API to the identity provider | yes: https with certificate checks | nothing |
+| Clients to the API | **no**: the server speaks plain HTTP | a TLS proxy, and a network where only the proxy reaches the API |
+| Data at rest | **no** | everything below |
+
+**Encryption at rest is not verified by Tenentis OS, and TLS says nothing about
+it.** PostgreSQL has no built-in storage encryption and cannot report whether
+the disk below it is encrypted. It is an infrastructure requirement. Before real
+customer data, the operator must record, with date and author:
+
+1. The provider setting or its API output that shows encryption enabled for the
+   database volume, by instance and volume id.
+2. The same for every copy: replicas, snapshots, backups, archived WAL, exports
+   and log storage.
+3. The key: who owns it, who can use or delete it, and how it is rotated.
+4. A restore of an encrypted backup, which proves that the key is available.
+5. Who checks this again, and how often.
+
+None of this evidence exists yet, because there is no deployment.
 
 ## Not decided
 

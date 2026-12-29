@@ -13,6 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { refuseDeclaredProduction } from '../config/runtime-mode.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const args = process.argv.slice(2);
@@ -20,8 +21,10 @@ const force = args.includes('--force');
 const fileIdx = args.indexOf('--file');
 const target = fileIdx >= 0 && args[fileIdx + 1] ? args[fileIdx + 1]! : `${root}.env`;
 
-if (process.env.NODE_ENV === 'production') {
-  console.error('env:init is for local development only (NODE_ENV=production)');
+try {
+  refuseDeclaredProduction('env:init');
+} catch (error) {
+  console.error((error as Error).message);
   process.exit(2);
 }
 if (existsSync(target) && !force) {

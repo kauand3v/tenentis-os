@@ -140,7 +140,11 @@ model). Events are written in the same transaction as the change.
   checks signature, algorithm, issuer, audience and expiry, and trusts the
   configured provider completely for `sub`; a bearer token stays usable by
   whoever holds it until it expires (see `../authentication.md`).
-  `StaticTokenVerifier` is development-only and refuses `NODE_ENV=production`.
+  `StaticTokenVerifier` is development-only and refused in production.
+- The startup gate (`src/config/startup-gate.ts`, [ADR 006](../adr/006-fail-closed-startup.md))
+  trusts `NODE_ENV`. Forgetting it gives production; setting `development` on a
+  deployed server turns the gate off. It covers `src/cli/serve.ts`, `db:migrate`
+  and `db:bootstrap`; code that embeds the library must call it.
 
 The full list of threats, with the check behind each control and the open
 risks, is in [threat-model.md](threat-model.md).
@@ -149,7 +153,8 @@ risks, is in [threat-model.md](threat-model.md).
 
 `pnpm test:tenant`, see `tests/integration/`: `tenant-isolation`,
 `authorization`, `context-pooling`, `privileges`, `http-boundary`, `oidc`,
-`migrations`, `isolation-evidence`, `request-log`, `lost-connection`. They run against real PostgreSQL with the
+`migrations`, `isolation-evidence`, `request-log`, `lost-connection`,
+`production-startup`. They run against real PostgreSQL with the
 real roles, on PostgreSQL 14 to 18 and through PgBouncer in transaction mode
 (CI jobs `gate`, `postgres-versions`, `pgbouncer`). `pnpm lint` flags the most
 common rule violations in code and migrations.

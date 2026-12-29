@@ -1,12 +1,14 @@
+import { isProduction } from '../../config/runtime-mode.ts';
 import type { PrincipalVerifier } from '../principal.ts';
 import { OidcTokenVerifier } from './oidc-token-verifier.ts';
 import { StaticTokenVerifier } from './static-token-verifier.ts';
 
 /**
  * Builds the server's one verifier from the environment. TENENTIS_AUTH selects
- * it explicitly ("static", the default, or "oidc"); the two are never active
- * together, and OIDC settings without TENENTIS_AUTH=oidc are an error rather
- * than a silent fallback to development tokens. Empty values count as unset.
+ * it explicitly ("static", the default outside production, or "oidc"; production
+ * has no default and accepts only "oidc"). The two are never active together,
+ * and OIDC settings without TENENTIS_AUTH=oidc are an error rather than a
+ * silent fallback to development tokens. Empty values count as unset.
  */
 export async function verifierFromEnv(env: NodeJS.ProcessEnv = process.env): Promise<PrincipalVerifier> {
   const mode = env.TENENTIS_AUTH || 'static';
@@ -32,6 +34,7 @@ export async function verifierFromEnv(env: NodeJS.ProcessEnv = process.env): Pro
     );
   }
 
+  if (isProduction(env)) throw new Error('TENENTIS_AUTH must be "oidc" in production (an unset NODE_ENV means production)');
   if (mode !== 'static') throw new Error('TENENTIS_AUTH must be "static" or "oidc"');
   const stray = Object.keys(env).find((name) => name.startsWith('TENENTIS_OIDC_') && env[name]);
   if (stray) throw new Error(`${stray} is set but TENENTIS_AUTH is not "oidc"`);

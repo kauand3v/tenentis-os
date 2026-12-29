@@ -85,7 +85,7 @@ describe('trusted principals', () => {
 
   it('StaticTokenVerifier maps bearer tokens and ignores everything else', async () => {
     const token = 'a'.repeat(32);
-    const v = new StaticTokenVerifier([{ token, issuer: 'https://idp', subject: 'u1' }], {});
+    const v = new StaticTokenVerifier([{ token, issuer: 'https://idp', subject: 'u1' }], { NODE_ENV: 'development' });
     const p = await v.verify({ headers: { authorization: `Bearer ${token}`, 'x-tenant-id': T } });
     expect(p && isTrustedPrincipal(p) && p.subject).toBe('u1');
     expect(await v.verify({ headers: {} })).toBeNull();
@@ -95,5 +95,6 @@ describe('trusted principals', () => {
 
   it('StaticTokenVerifier refuses to run in production', () => {
     expect(() => new StaticTokenVerifier([], { NODE_ENV: 'production' })).toThrow(/production/);
+    expect(() => new StaticTokenVerifier([], {})).toThrow(/production/);
   });
 });

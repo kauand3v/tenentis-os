@@ -1,4 +1,4 @@
-# Development image for the Tenentis OS CLIs and the reference API
+# Image for the Tenentis OS CLIs and the reference API
 # (docker compose --profile app). Node runs the TypeScript sources directly
 # (type stripping); only the runtime dependencies are installed.
 # Not a hardened production image.
@@ -19,5 +19,7 @@ COPY src ./src
 COPY db ./db
 
 USER node
-ENV NODE_ENV=development
+# Production is the default: without OIDC and verified database TLS the server
+# refuses to start. docker-compose.yml selects development explicitly.
+ENV NODE_ENV=production
 CMD ["node", "src/cli/serve.ts"]

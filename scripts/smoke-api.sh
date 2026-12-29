@@ -24,6 +24,13 @@ expect() { # expect <description> <expected-status> <curl args...>
   if [[ "$got" == "$want" ]]; then echo "ok   $got $desc"; else echo "FAIL $got (want $want) $desc"; cat /tmp/tenentis-smoke-body; echo; fail=1; fi
 }
 
+# The image without configuration is a production server: it must refuse to start.
+if refusal="$(timeout 30 docker run --rm "$(docker compose --profile app images -q api)" 2>&1)" || ! grep -q "refused to start" <<<"$refusal"; then
+  echo "FAIL the image started without configuration"; echo "$refusal"; fail=1
+else
+  echo "ok   the image refuses to start without configuration"
+fi
+
 NAME="smoke-$(date +%s)"
 expect "health check" 200 "$BASE/healthz"
 expect "anonymous request is rejected" 401 "$BASE/v1/tenants/$ACME/contacts"

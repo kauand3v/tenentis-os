@@ -5,11 +5,11 @@ import { AUDIENCE, LocalIssuer } from '../support/oidc-issuer.ts';
 let issuer: LocalIssuer;
 let oidc: NodeJS.ProcessEnv;
 const TOKEN = 'a-development-token-of-24+';
-const dev = { TENENTIS_DEV_TOKENS: `${TOKEN}:https://dev.local:alice` };
+const dev = { NODE_ENV: 'test', TENENTIS_DEV_TOKENS: `${TOKEN}:https://dev.local:alice` };
 
 beforeAll(async () => {
   issuer = await LocalIssuer.start();
-  oidc = { TENENTIS_AUTH: 'oidc', TENENTIS_OIDC_ISSUER: issuer.url, TENENTIS_OIDC_AUDIENCE: AUDIENCE };
+  oidc = { NODE_ENV: 'test', TENENTIS_AUTH: 'oidc', TENENTIS_OIDC_ISSUER: issuer.url, TENENTIS_OIDC_AUDIENCE: AUDIENCE };
 });
 afterAll(() => issuer.stop());
 
@@ -43,11 +43,13 @@ describe('verifierFromEnv', () => {
   it('refuses ambiguous or incomplete configuration', async () => {
     await expect(verifierFromEnv({ ...dev, TENENTIS_OIDC_ISSUER: issuer.url })).rejects.toThrow(/TENENTIS_AUTH/);
     await expect(verifierFromEnv({ ...oidc, TENENTIS_AUTH: 'OIDC' })).rejects.toThrow(/TENENTIS_AUTH/);
-    await expect(verifierFromEnv({ TENENTIS_AUTH: 'oidc' })).rejects.toThrow(/TENENTIS_OIDC_ISSUER/);
+    await expect(verifierFromEnv({ NODE_ENV: 'test', TENENTIS_AUTH: 'oidc' })).rejects.toThrow(/TENENTIS_OIDC_ISSUER/);
     await expect(verifierFromEnv({ ...oidc, TENENTIS_OIDC_AUDIENCE: '' })).rejects.toThrow(/TENENTIS_OIDC_AUDIENCE/);
   });
 
   it('never falls back to development tokens in production', async () => {
     await expect(verifierFromEnv({ ...dev, NODE_ENV: 'production' })).rejects.toThrow(/production/);
+    await expect(verifierFromEnv({ ...dev, NODE_ENV: undefined })).rejects.toThrow(/production/);
+    await expect(verifierFromEnv({ ...dev, NODE_ENV: 'prod' })).rejects.toThrow(/NODE_ENV/);
   });
 });

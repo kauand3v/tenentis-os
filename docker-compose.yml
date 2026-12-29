@@ -85,6 +85,7 @@ services:
       secrets: [extra_ca]
     command: ["sh", "-c", "node src/cli/bootstrap.ts && node src/cli/migrate.ts && node src/cli/seed-dev.ts"]
     environment:
+      NODE_ENV: development
       TENENTIS_BOOTSTRAP_DATABASE_URL: postgres://postgres:${TENENTIS_PG_SUPERUSER_PASSWORD}@postgres:5432/tenentis_dev
       TENENTIS_MIGRATOR_PASSWORD: ${TENENTIS_MIGRATOR_PASSWORD:?set TENENTIS_MIGRATOR_PASSWORD}
       TENENTIS_APP_PASSWORD: ${TENENTIS_APP_PASSWORD:?set TENENTIS_APP_PASSWORD}
@@ -107,7 +108,10 @@ services:
       secrets: [extra_ca]
     command: ["node", "src/cli/serve.ts"]
     environment:
+      NODE_ENV: development
+      # The container listens on every address; the port below is published on 127.0.0.1 only.
       HOST: 0.0.0.0
+      TENENTIS_DEV_ALLOW_NON_LOOPBACK: "1"
       PORT: "3000"
       TENENTIS_APP_DATABASE_URL: postgres://tenentis_app:${TENENTIS_APP_PASSWORD}@${TENENTIS_API_DB_HOST:-postgres}:${TENENTIS_API_DB_PORT:-5432}/tenentis_dev
       TENENTIS_AUTHZ_DATABASE_URL: postgres://tenentis_authz:${TENENTIS_AUTHZ_PASSWORD}@${TENENTIS_API_DB_HOST:-postgres}:${TENENTIS_API_DB_PORT:-5432}/tenentis_dev

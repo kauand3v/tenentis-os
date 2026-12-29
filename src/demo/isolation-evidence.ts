@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
+import { refuseDeclaredProduction } from '../config/runtime-mode.ts';
 import { assertPoolRole, createPool } from '../db/pools.ts';
 import { TenantBoundary } from '../http/boundary.ts';
 import { createTenentisServer } from '../http/server.ts';
@@ -57,7 +58,7 @@ interface HttpResult {
 }
 
 export async function runIsolationEvidence(urls: EvidenceUrls, env = process.env): Promise<EvidenceReport> {
-  if (env.NODE_ENV === 'production') throw new Error('the isolation demo must not run with NODE_ENV=production');
+  refuseDeclaredProduction('the isolation demo', env);
 
   // max: 1 on the app pool forces every request onto the SAME pooled
   // connection, which is the worst case for context leakage between tenants.
@@ -96,7 +97,7 @@ export async function runIsolationEvidence(urls: EvidenceUrls, env = process.env
 
     const verifier = new StaticTokenVerifier(
       Object.values(people).map((p) => ({ token: p.token, issuer: ISSUER, subject: p.name })),
-      env,
+      { NODE_ENV: 'development' }, // synthetic identities; production was refused above
     );
     const boundary = new TenantBoundary({ verifier, authorizer: new MembershipAuthorizer(authzPool), appPool });
     server = createTenentisServer({ boundary, onError: (e) => unexpected.push(e) });
