@@ -13,14 +13,9 @@ pnpm test           # all of the above, in order
 
 | Project | Files | Tests | Needs |
 |---|---|---|---|
-| `unit` | `tests/unit/*.test.ts` (10) | 194 | nothing |
-| `tenant-security` | `tests/integration/*.test.ts` (14) | 128 | a disposable PostgreSQL 14+ server, `openssl` |
-| `assurance` | `tests/assurance/*.test.ts` (4) | 51 | the same server; files run one after another |
-
-Integration files: `tenant-isolation`, `authorization`, `context-pooling`,
-`privileges`, `http-boundary`, `oidc`, `migrations`, `isolation-evidence`,
-`request-log`, `lost-connection`, `database-failure`, `server-robustness`,
-`security-boundary`.
+| `unit` | `tests/unit/*.test.ts` (15) | 234 | nothing |
+| `tenant-security` | `tests/integration/*.test.ts` (22) | 229 | a disposable PostgreSQL 14+ server, `openssl` |
+| `assurance` | `tests/assurance/*.test.ts` (5) | 66 | the same server; files run one after another |
 
 The `assurance` project breaks a disposable schema on purpose and checks that
 the tools report it. What each suite covers:
@@ -78,15 +73,29 @@ TENENTIS_TEST_DATABASE_ADMIN_URL=postgres://postgres:pw@127.0.0.1:5517/postgres 
   ([assurance.md](assurance.md)).
 - `scripts/backup-drill.sh` rehearses a local backup and restore.
 - `scripts/smoke-api.sh` checks that the image refuses to start without
-  configuration, then runs 10 HTTP checks against the compose API.
+  configuration, then runs HTTP checks and a background job against the compose API.
+
+- `scripts/recovery-drill.sh` rehearses failover and point-in-time recovery.
+- `deploy/reference/smoke.sh` starts the reference deployment and checks it.
+- `pnpm bench` measures. It is not in CI, because shared runners give no stable numbers.
 
 ## CI
 
-`.github/workflows/tenant-security.yml`, on every push and pull request:
-`gate` (PG 16: typecheck, lint, unit, gate, demo, assurance
-tests and gate), `postgres-versions` (14, 15, 17, 18: gate and assurance tests),
-`pgbouncer` (gate and assurance gate through PgBouncer 1.26, transaction mode)
-and `docker-quickstart` (clean-runner quickstart, smoke test, gate, demo).
+`.github/workflows/tenant-security.yml`, on every push and pull request. The name of a job says
+what a failure means:
+
+| Kind | Job | Runs |
+|---|---|---|
+| Code correctness | `code` | types, lint, unit tests, OpenAPI document up to date |
+| Dependencies | `dependencies` | `pnpm audit`. Can fail without a change here |
+| Security verification | `gate` | security tests, demo, assurance tests and gate with report on PostgreSQL 16 |
+| Database compatibility | `postgres-versions`, `pgbouncer` | the same tests on 14, 15, 17, 18 and through PgBouncer |
+| Operational verification | `docker-quickstart` | the documented quickstart, HTTP smoke test, `db:check`, backup drill |
+| Operational verification | `recovery`, `reference-deployment` | failover and recovery drill; reference deployment |
+| External integration | none | **Not automated.** A hosted identity provider needs an account. Follow [authentication.md](authentication.md) and record the result |
+
+The unit tests run once and not again on every PostgreSQL version. The full security
+tests run once per version and not again in the quickstart.
 
 ## Rules for tests
 
@@ -94,3 +103,5 @@ and `docker-quickstart` (clean-runner quickstart, smoke test, gate, demo).
 - Never weaken an assertion to make a test pass.
 - A change to SQL, roles, policies, the tenant transaction, authorization, the
   HTTP boundary or a module table needs a test for the new behavior.
+- Integration files share one database and run at the same time. Create your own tenants, never
+  count rows of everybody, and hold `lockJobQueue` while you look at jobs.

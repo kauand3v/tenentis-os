@@ -56,7 +56,7 @@ Implemented (minimal safe foundation):
   out-of-range values, and documents over 16 KB. The database independently
   rejects non-object or nested documents and oversized documents.
 - Filtering is only by a defined key and a typed scalar, via
-  `custom_fields @> $1::jsonb` (served by a `jsonb_path_ops` GIN index). The
+  `custom_fields @> $1::jsonb` (which reads all records of the tenant; see `v020/PERFORMANCE.md`). The
   JSON document is a bind parameter; no key or operator reaches SQL text.
 - Definitions are tenant-scoped by RLS: one tenant's fields do not exist for
   another tenant.

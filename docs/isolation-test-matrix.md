@@ -8,13 +8,13 @@ purpose), **G** `pnpm assurance gate`.
 
 | Scenario | T | G | S: the tool notices when it is broken |
 |---|---|---|---|
-| Read another tenant's rows, named or unfiltered | yes | 6 tables | RLS disabled, open policy, view, materialized view |
-| Update or move another tenant's rows, filtered and unfiltered | yes | 6 tables | open UPDATE policy |
-| Delete another tenant's rows, filtered and unfiltered | yes | 6 tables | open DELETE policy |
-| Insert for another tenant | yes | 6 tables | open INSERT policy |
-| Read, insert and delete without context | yes | 6 tables | policy that opens on missing context |
-| Malformed context | yes | 6 tables | no |
-| Switch tenant inside a transaction | yes | 6 tables | tenant function that ignores the context |
+| Read another tenant's rows, named or unfiltered | yes | every table | RLS disabled, open policy, view, materialized view |
+| Update or move another tenant's rows, filtered and unfiltered | yes | every table | open UPDATE policy |
+| Delete another tenant's rows, filtered and unfiltered | yes | every table | open DELETE policy |
+| Insert for another tenant | yes | every table | open INSERT policy |
+| Read, insert and delete without context | yes | every table | policy that opens on missing context |
+| Malformed context | yes | every table | no |
+| Switch tenant inside a transaction | yes | every table | tenant function that ignores the context |
 | Reference another tenant's row | yes | every foreign key of a tenant table | foreign key without the tenant |
 | Runtime role: disable RLS, add a policy, truncate, change role, `row_security` | yes | yes | BYPASSRLS, role membership, TRUNCATE grant |
 | Owner reads tenant rows | yes | yes | FORCE removed |
@@ -31,7 +31,13 @@ purpose), **G** `pnpm assurance gate`.
 | Free SQL as the runtime role: what it can and cannot reach | yes | context switch | not applicable |
 | Migration weakens a guarantee | no | current migrations | 16 kinds of change |
 | Code reaches the database outside a tenant transaction | no | source audit | U, fixture files |
-| Undeclared table, role or grant | no | analyzer | yes |
+| Undeclared table, role or grant, default privileges, preset tenant | no | analyzer, grant audit | yes |
+| Every route: no credentials, stranger, lower role | main routes | every route | route that lets a lower role in |
+| Unsafe production setting | yes | 12 settings | start-up check that forgets rules |
+| Write without an audit event | no | source audit | fixture files |
+| Member management: owner rules, invitations, raw SQL of the role | yes | grants only | not applicable |
+| Erasure: one tenant only, not early, complete | yes | every table reachable | revoked grant |
+| Durable jobs: once, after death of a worker, not after lost access | yes | signed envelope | not applicable |
 | OIDC token checks | yes, local issuer | no | not applicable |
 
 "No" in the last column means that no test breaks this on purpose to prove the
@@ -39,17 +45,9 @@ gate notices.
 
 ## Environments
 
-Local results of 2026-12-23 for this change. T is 118 tests, S is 50.
-
-| PostgreSQL | T | S | G |
-|---|---|---|---|
-| 14.25, 15.20, 17.12, 18.7, direct | 118 passed on each | 50 passed on each | 111 of 111 held on each |
-| 16.16, direct | 118 passed | 50 passed | 111 of 111 held |
-| 16.16, runtime roles through PgBouncer, transaction mode | 118 passed | not run | 120 of 120 held, direct and pooler |
-
-Unit: 160 passed. Demo: 13 of 13. These results are for commit `c02bada`, on
-which GitHub Actions also passed. Later changes added one unit test and one
-assurance test; see the workflow runs for current results.
+Local results for 0.2 are in [RELEASE_READINESS](v020/RELEASE_READINESS.md), with the
+number of tests and attempts for each PostgreSQL version and for PgBouncer. Results in
+CI are in the workflow runs.
 
 ## Not tested
 

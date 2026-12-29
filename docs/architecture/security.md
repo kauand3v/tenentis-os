@@ -15,11 +15,14 @@
 |---|---|---|---|---|
 | superuser / operator | yes | cluster | run `db/bootstrap` once | is never configured in an app process |
 | `tenentis_migrator` | yes | schema `tenentis` and all objects | DDL via `pnpm db:migrate` | create roles; read tenant rows (FORCE RLS, no owner policy); modify audit |
-| `tenentis_app` | yes | nothing | DML on module tables, SELECT own tenant/memberships, append audit — all through RLS | bypass RLS, disable RLS, `SET ROLE`, DDL, GRANT, TRUNCATE, read subjects or `schema_migrations`, change tenants/memberships |
+| `tenentis_app` | yes | nothing | DML on module tables, SELECT own tenant/memberships, append audit, SELECT `id` and `status` of its own subject, all through RLS | bypass RLS, disable RLS, `SET ROLE`, DDL, GRANT, TRUNCATE, read other subjects or `schema_migrations`, change tenants/memberships |
 | `tenentis_authz` | yes | nothing | SELECT tenants, subjects, memberships | write anything; read module data |
 | `tenentis_admin` | yes | nothing | provision tenants/subjects/memberships; append platform audit | read or write module data; delete core rows |
 
-All four are `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+0.2 added `tenentis_members`, `tenentis_worker` and `tenentis_eraser`; what each may reach is in
+[SECURITY_CONTROLS](../v020/SECURITY_CONTROLS.md#database-roles).
+
+All of them are `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
 members of no other role, and re-asserted on every bootstrap run. `CONNECT` on
 the database is revoked from `PUBLIC`. Functions are not executable by `PUBLIC`.
 
@@ -60,10 +63,11 @@ and that the role has no elevated attributes.
   75 s to end.
 - **A failed connection is destroyed,** never returned to the pool. PostgreSQL
   rolls back what was not committed.
-- **503 `database_unavailable`** means no tenant work began. **500** makes no
+- **503 `database_unavailable`** means no tenant work began. **503 `try_again`** means a
+  deadlock or timeout rolled everything back. **500** makes no
   promise: a connection lost during `COMMIT` leaves the outcome unknown.
-- **Nothing is retried automatically.** Callers may repeat a 503. Repeating a
-  write after a 500 can store it twice; there are no idempotency keys yet.
+- **Nothing is retried automatically.** Callers may repeat a 503. After a 500,
+  repeat a write with the same `Idempotency-Key`, or it can be stored twice.
 - **A result means committed.** If a handler ignores a failed statement,
   PostgreSQL rolls back at `COMMIT` without an error;
   `withTenantTransaction` detects that and rejects.
@@ -71,7 +75,7 @@ and that the role has no elevated attributes.
 
 All tenants share the pools (10 application and 5 authorization connections by
 default). One tenant with many slow requests can still make others wait until
-they get a 503; see T15 in the threat model.
+they get a 503; the rate limit per tenant makes that harder. See T15 in the threat model.
 
 ## Row-Level Security
 

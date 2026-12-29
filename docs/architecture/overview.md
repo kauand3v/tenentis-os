@@ -57,9 +57,12 @@ flowchart TB
 7. Audit events are inserted in the same transaction. COMMIT or ROLLBACK
    clears the context automatically.
 
-## Deliberate non-goals in this milestone
+0.2 added a job worker, member management, erasure, limits and metrics around this core:
+[v020/ARCHITECTURE.md](../v020/ARCHITECTURE.md).
 
-No web framework, no ORM, no broker, no workers, no microservices, no login
+## Deliberate non-goals
+
+No web framework, no ORM, no broker, no microservices, no login
 pages or sessions, no frontends. Each can be added behind the existing interfaces
 when a consumer needs it.
 

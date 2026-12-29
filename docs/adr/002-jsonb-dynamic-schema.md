@@ -12,7 +12,9 @@ or frequently joined attributes stay typed columns.
 - Allowed types: text, number, boolean, date (YYYY-MM-DD), enum.
 - Unknown keys are rejected; size is capped (16 KB per document, 50 fields per entity).
 - Queries are containment filters on defined keys only, parameterized,
-  backed by a `jsonb_path_ops` GIN index.
+  backed by a `jsonb_path_ops` GIN index. *Corrected in 0.2.0: under row-level
+  security the runtime role can never use that index, so migration `0008` removed
+  it. The filter reads all records of the tenant.*
 - Definitions are versioned and deprecated rather than deleted.
 
 ## Rejected alternatives

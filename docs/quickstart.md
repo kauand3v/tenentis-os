@@ -18,7 +18,7 @@ pnpm demo:isolation                # add --json for machine-readable output
 ```
 
 It uses `TENENTIS_DEMO_DATABASE_ADMIN_URL` (the `postgres-test` server):
-creates a uniquely named database, bootstraps the four least-privilege roles
+creates a uniquely named database, bootstraps the least-privilege roles
 with random passwords, applies the migrations, starts the reference API on a
 random local port, provisions two synthetic tenants, runs real HTTP requests
 and raw SQL against them, prints one PASS/FAIL line per property with the

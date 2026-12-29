@@ -8,7 +8,7 @@ All objects live in schema `tenentis`, owned by `tenentis_migrator`.
 |---|---|
 | `0001_tenancy_core.sql` | Context accessors `current_tenant_id()` / `current_subject_id()`, `jsonb_is_flat_object()`, `apply_tenant_isolation()`; tables `tenants`, `subjects`, `memberships`, `audit_events`; lifecycle and append-only triggers; grants; RLS policies per role |
 | `0002_extension_fields.sql` | `field_definitions` (tenant-scoped, RLS via `apply_tenant_isolation`) |
-| `0003_example_contacts_module.sql` | Reference module tables `contacts` and `contact_notes` with composite keys, GIN index on `custom_fields` |
+| `0003_example_contacts_module.sql` | Reference module tables `contacts` and `contact_notes` with composite keys |
 
 The runner also creates `tenentis.schema_migrations (version, name, checksum, applied_at)`.
 

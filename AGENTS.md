@@ -26,7 +26,9 @@ or copy code from InstallPass or any other repository.
 | Trusted principal interface | `src/identity/principal.ts` | Implemented, tested |
 | Membership authorization (authz role) | `src/identity/authorizer.ts` | Implemented, tested |
 | Roles and permissions | `src/identity/roles.ts` | Implemented, tested |
-| Tenant provisioning (admin role, audited) | `src/tenancy/provisioning.ts` | Implemented, tested |
+| Tenant provisioning (admin role, audited), `pnpm tenant` | `src/tenancy/provisioning.ts`, `src/cli/tenant.ts` | Implemented, tested |
+| Invitations and member management (members role) | `src/tenancy/members.ts`, `invitation-acceptance.ts`, migration 0005 | Implemented, tested; no e-mail |
+| Erasure of an archived tenant (eraser role) | `src/tenancy/erasure.ts`, migration 0005 | Implemented, tested; does not reach backups or logs |
 | Audit events (append-only) | `src/audit/audit.ts`, migration 0001 | Implemented, tested |
 | JSONB extension fields | `src/extensions/`, migration 0002 | Implemented (minimal), tested |
 | Module contract | `src/modules/contract.ts` | Implemented, tested |
@@ -37,16 +39,20 @@ or copy code from InstallPass or any other repository.
 | Dev-only token verifier | `src/identity/adapters/static-token-verifier.ts` | Dev/test only |
 | Isolation evidence demo (`pnpm demo:isolation`) | `src/demo/isolation-evidence.ts`, `src/cli/demo-isolation.ts` | Demo only, tested |
 | Isolation assurance tools (`pnpm assurance`) | `src/assurance/`, `src/cli/assurance.ts`, `assurance.config.json` | Implemented, tested, in CI |
-| Signed background jobs | `src/jobs/tenant-job.ts` | Implemented, tested; no replay protection |
-| Request log (one JSON line per request) | `src/http/server.ts`, `src/cli/serve.ts` | Implemented, tested; no metrics |
-| Backup and restore drill | `scripts/backup-drill.sh` | Local only, tested by hand |
+| Durable background jobs, `pnpm worker` | `src/jobs/`, migration 0006 | Implemented, tested |
+| Rate limits and overload protection | `src/limits/`, `src/http/server.ts` | Implemented, tested; per process, not distributed |
+| Idempotency keys, cursors, OpenAPI, typed client | `src/http/`, `src/db/page.ts`, `src/client/`, migration 0007 | Implemented, tested |
+| Log, metrics, readiness, tracing hooks | `src/observability/`, `src/http/health.ts` | Implemented, tested; nothing collects them |
+| Backup, failover and recovery drills | `scripts/` | Local only |
+| Reference deployment | `deploy/reference/` | Experimental, checked on one machine, never hosted |
+| Benchmarks (`pnpm bench`) | `bench/` | Local comparison only |
 | Local `.env` generator (`pnpm env:init`) | `src/cli/env-init.ts` | Dev only |
 | Format and security-rule linter (`pnpm lint`) | `tools/lint.ts` | Implemented, in CI |
 | Docker Compose: dev + test PostgreSQL, PgBouncer, setup, API | `docker-compose.yml`, `docker/` | Dev/CI only, tested in CI |
 | PgBouncer transaction-mode compatibility | `src/db/pools.ts`, `src/db/tenant-transaction.ts` | Tested (gate through PgBouncer 1.22 and 1.26) |
 | CI: gate, PostgreSQL 14-18, PgBouncer, Docker quickstart | `.github/workflows/tenant-security.yml` | Green on GitHub Actions |
 | Login pages, sessions, token introspection | — | Not implemented |
-| Workers, brokers, AI platform, frontends, Kubernetes, Terraform | — | Not implemented |
+| Brokers, AI platform, frontends, Kubernetes, Terraform | — | Not implemented |
 
 The 206 empty placeholder files from the original scaffold were deleted (see
 `docs/repository-inventory.md`; they remain in git history). Do not recreate
@@ -89,9 +95,12 @@ bug, whatever the tests say.
    - `tenentis_app`: runtime only; not superuser, not owner, no `BYPASSRLS`.
    - `tenentis_authz`: SELECT-only on tenants/subjects/memberships.
    - `tenentis_admin`: provisioning only; no access to module data.
+   - `tenentis_members`: memberships and invitations of the current tenant only.
+   - `tenentis_worker`: the job table only.
+   - `tenentis_eraser`: operator only; one archived tenant after its retention.
    - `tenentis_migrator`: owns the schema; used only by `pnpm db:migrate`.
    - A superuser is used only by `pnpm db:bootstrap` and test setup.
-   Never give an application process the migrator, admin or superuser URL.
+   Never give an application process the migrator, admin, eraser or superuser URL.
 7. **Every tenant-scoped table** has `tenant_id uuid NOT NULL DEFAULT
    tenentis.current_tenant_id()`, a composite primary key `(tenant_id, id)`,
    composite foreign keys `(tenant_id, parent_id)` to tenant-scoped parents,
@@ -161,9 +170,10 @@ export async function findByEmail(scope: TenantScope, email: string) {
 }
 ```
 
-A background worker follows the same rules: the job payload may name a tenant,
-but the worker must re-authorize (or use an explicitly audited system identity
-with its own membership) and run the work through `withTenantTransaction`.
+Background work goes through `JobQueue.enqueue(scope, ...)` in the transaction that
+asks for it, and a handler for `JobWorker`. The worker checks the author's
+membership again and runs the handler in `withTenantTransaction`. Do not start
+work that outlives its request in any other way.
 
 ### Anti-patterns (never do this)
 
@@ -197,7 +207,10 @@ behavior. CI runs it on every push and pull request, on PostgreSQL 14 to 18 and
 through PgBouncer (`.github/workflows/tenant-security.yml`). `pnpm lint` must
 report 0 findings, and `pnpm assurance gate` must exit 0. A new tenant table
 needs test rows in `src/assurance/disposable.ts`, or the gate reports it as not
-tested (exit 3). Accept a deliberate lint exception only with an inline
+tested (exit 3). A write without an audit event, a table the eraser cannot empty,
+a route that lets a lower role in, and a regression test that is gone fail it too.
+After fixing a security defect, add its test to `regressionTests`.
+After changing a route, run `pnpm openapi`. Accept a deliberate lint exception only with an inline
 `lint-allow: <reason>`, and an assurance finding only in `accepted` in
 `assurance.config.json`, with a reason and an expiry date.
 
@@ -208,7 +221,9 @@ tables.
 
 Changing the schema: add a new `db/migrations/NNNN_description.sql`. Never edit
 an applied migration; the runner refuses changed checksums, missing applied
-files and new files numbered below the latest applied one.
+files and new files numbered below the latest applied one. The migration guard reports what
+a new migration takes away; raise `migrationsReviewedThrough` only when a second person
+reviewed it.
 
 ## 5. Contribution policy
 
