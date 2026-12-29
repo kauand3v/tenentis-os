@@ -14,9 +14,11 @@ take precedence.
 
 | Process | Gets | Must not get |
 |---|---|---|
-| `pnpm db:bootstrap` | `TENENTIS_BOOTSTRAP_DATABASE_URL` (superuser) and the four role passwords | anything else |
-| `pnpm db:migrate` | `TENENTIS_MIGRATOR_DATABASE_URL` | app, authz, admin, superuser URLs |
-| API / `pnpm dev:serve` | `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL`, and `TENENTIS_DEV_TOKENS` or `TENENTIS_AUTH=oidc` with `TENENTIS_OIDC_*` | migrator, admin, superuser URLs |
+| `pnpm db:bootstrap` | `TENENTIS_BOOTSTRAP_DATABASE_URL` (superuser) and the role passwords | anything else |
+| `pnpm db:migrate` | `TENENTIS_MIGRATOR_DATABASE_URL` | all other URLs |
+| API / `pnpm dev:serve` | `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL`, and `TENENTIS_DEV_TOKENS` or `TENENTIS_AUTH=oidc` with `TENENTIS_OIDC_*` | migrator, admin, worker, eraser, superuser URLs |
+| `pnpm worker` | worker, app and authz URLs, signing keys | every other URL |
+| `pnpm tenant` | `TENENTIS_ADMIN_DATABASE_URL`; only for `erase` `TENENTIS_ERASER_DATABASE_URL` | superuser URL |
 | `pnpm dev:seed`, provisioning | `TENENTIS_ADMIN_DATABASE_URL` | superuser URL |
 
 The API needs a runtime mode before anything else: see
@@ -101,6 +103,35 @@ in `postgres://` URLs.
 | `PORT` | 3000 | listen port |
 | `HOST` | 127.0.0.1 | listen address (the container uses 0.0.0.0) |
 | `TENENTIS_DEV_ALLOW_NON_LOOPBACK` | unset | `1` lets a development server listen on other addresses. Only where something else limits access; Compose sets it because it publishes the port on 127.0.0.1 |
+
+| `TENENTIS_MEMBERS_DATABASE_URL` | unset | `tenentis_members`; turns on member management and invitations |
+| `TENENTIS_JOB_SIGNING_KEYS` | unset | turns on background jobs; one or more keys of at least 32 characters, newest first |
+| `TENENTIS_OPS_PORT`, `TENENTIS_OPS_HOST` | unset, 127.0.0.1 | separate port with `/metrics`, `/livez`, `/readyz`. Never expose it publicly |
+| `TENENTIS_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `TENENTIS_MAX_CONNECTIONS`, `TENENTIS_MAX_IN_FLIGHT` | 1000, 200 | open sockets; requests handled at once, above it `503` |
+| `TENENTIS_REQUEST_TIMEOUT_SECONDS` | 30 | time to receive a request |
+| `TENENTIS_SHUTDOWN_DELAY_SECONDS`, `TENENTIS_SHUTDOWN_DEADLINE_SECONDS` | 0, 25 | not ready before closing; limit for running requests |
+| `TENENTIS_TRUSTED_PROXY_HOPS` | 0 | proxies of yours in front ([rate limiting](v020/RATE_LIMITING.md)) |
+| `TENENTIS_RATE_LIMIT_ADDRESS`, `_SIGN_IN`, `_SUBJECT`, `_TENANT`, `_SENSITIVE` | see the linked page | `600/60s burst 100` or `off` |
+| `TENENTIS_APP_POOL_SIZE`, `TENENTIS_AUTHZ_POOL_SIZE`, `TENENTIS_MEMBERS_POOL_SIZE` | 10, 5, 2 | connections per process |
+
+### Job worker and operator commands
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `TENENTIS_WORKER_DATABASE_URL` | `pnpm worker` | `tenentis_worker`; also needs the app and authz URLs and the signing keys |
+| `TENENTIS_WORKER_CONCURRENCY`, `TENENTIS_WORKER_LEASE_SECONDS` | `pnpm worker` | 4 and 300 |
+| `TENENTIS_ERASER_DATABASE_URL` | `pnpm tenant erase` | `tenentis_eraser` |
+| `TENENTIS_OPERATOR` | `pnpm tenant` | name in the audit trail when `--actor` is not given |
+| `TENENTIS_MEMBERS_PASSWORD`, `TENENTIS_WORKER_PASSWORD`, `TENENTIS_ERASER_PASSWORD` | `db:bootstrap` | optional; without one that role cannot log in |
+| `TENENTIS_BENCH_DATABASE_ADMIN_URL`, `TENENTIS_BENCH_POOLER_URL` | `pnpm bench` | throwaway server on this machine |
+
+### Secrets from files
+
+For every `TENENTIS_..._DATABASE_URL`, `TENENTIS_..._PASSWORD` and
+`TENENTIS_JOB_SIGNING_KEYS`, the variable with `_FILE` at the end names a file that
+holds the value. Prefer it in containers, where `docker inspect` shows environment
+variables. Setting both is an error.
 
 ### Tests and demo
 
