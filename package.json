@@ -25,6 +25,7 @@
     "assurance": "node src/cli/assurance.ts",
     "worker": "node src/cli/worker.ts",
     "tenant": "node src/cli/tenant.ts",
+    "bench": "node bench/run.ts",
     "openapi": "node src/cli/openapi.ts",
     "env:init": "node src/cli/env-init.ts"
   },
