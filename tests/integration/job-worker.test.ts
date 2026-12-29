@@ -1,9 +1,14 @@
+import type { Server } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPool } from '../../src/db/pools.ts';
 import { withTenantTransaction, type TenantScope } from '../../src/db/tenant-transaction.ts';
 import { NotFoundError } from '../../src/errors.ts';
+import { TenantBoundary } from '../../src/http/boundary.ts';
+import { createTenentisServer } from '../../src/http/server.ts';
+import { StaticTokenVerifier } from '../../src/identity/adapters/static-token-verifier.ts';
 import { MembershipAuthorizer } from '../../src/identity/authorizer.ts';
 import { definePermission } from '../../src/identity/roles.ts';
 import { JobQueue, type EnqueueInput } from '../../src/jobs/queue.ts';
@@ -306,7 +311,7 @@ describe('the worker role itself, with any SQL', () => {
     const { jobId } = await enqueue();
     const c = await rawClient('worker');
     try {
-      for (const t of ['tenants', 'subjects', 'memberships', 'contacts', 'audit_events', 'invitations']) {
+      for (const t of ['tenants', 'subjects', 'memberships', 'contacts', 'audit_events', 'invitations', 'idempotency_keys']) {
         await expect(c.query(`SELECT * FROM tenentis.${t}`), t).rejects.toMatchObject({ code: '42501' });
       }
       for (const change of [`tenant_id = '${world.tenantB.id}'`, `created_by = '${world.bob.subjectId}'`, "envelope = 'x'", "type = 'a.b'"]) {
@@ -320,4 +325,34 @@ describe('the worker role itself, with any SQL', () => {
       await c.end();
     }
   });
+});
+
+it('over HTTP: an import is accepted, executed, visible to administrators only, and a dead one can be repeated', async () => {
+  const verifier = new StaticTokenVerifier([world.alice, world.carol, world.bob].map((m) => ({ token: m.token, issuer: ISSUER, subject: m.externalId })));
+  const server: Server = createTenentisServer({ boundary: new TenantBoundary({ verifier, authorizer: new MembershipAuthorizer(pools.authz), appPool: pools.app }), jobs: queue });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/tenants/${world.tenantA.id}`;
+  const call = async (m: Member, method: string, path: string, body?: unknown) => {
+    const r = await fetch(`${base}/${path}`, { method, headers: { authorization: `Bearer ${m.token}`, 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}) });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  try {
+    expect((await call(world.alice, 'POST', 'contact-imports', { contacts: [] })).status).toBe(422);
+    expect((await call(world.carol, 'POST', 'contact-imports', { contacts: [{ displayName: 'a' }] })).status).toBe(403);
+    const ok = await call(world.alice, 'POST', 'contact-imports', { contacts: [{ displayName: 'Ana' }, { displayName: 'Rui' }] });
+    const bad = await call(world.alice, 'POST', 'contact-imports', { contacts: [{ displayName: 'Half' }, { displayName: '' }] });
+    expect([ok.status, bad.status]).toEqual([202, 202]);
+    await worker(contactJobHandlers).runOnce();
+    expect(await names(world.tenantA)).toEqual(['Ana', 'Rui']); // all or nothing
+    const dead = await call(world.alice, 'GET', 'jobs?status=dead');
+    expect(dead.body.data).toMatchObject([{ id: bad.body.data.jobId, type: 'contacts.import', last_error: 'validation_failed' }]);
+    expect(JSON.stringify(dead.body)).not.toContain('envelope');
+    expect((await call(world.carol, 'GET', 'jobs')).status).toBe(403);
+    expect((await call(world.bob, 'GET', 'jobs')).status).toBe(403);
+    expect((await call(world.alice, 'GET', 'jobs?status=lost')).status).toBe(422);
+    expect((await call(world.alice, 'POST', `jobs/${bad.body.data.jobId}/requeue`)).body.data).toMatchObject({ status: 'queued', attempts: 0 });
+    expect((await call(world.alice, 'POST', `jobs/${ok.body.data.jobId}/requeue`)).status).toBe(404);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

@@ -220,3 +220,31 @@ it('development still starts with development tokens and no TLS, on this machine
   expect(await status(base!, world.tenantB.id, world.alice.token)).toBe(403);
   await expectRefused({ ...env, HOST: '0.0.0.0' }, /TENENTIS_DEV_ALLOW_NON_LOOPBACK/);
 });
+
+it('a running server exposes readiness, keeps metrics on their own port, logs JSON, and stops cleanly', async () => {
+  const env = {
+    NODE_ENV: 'development', PORT: '0', TENENTIS_OPS_PORT: '0', TENENTIS_SHUTDOWN_DEADLINE_SECONDS: '5',
+    TENENTIS_DEV_TOKENS: devTokens(), TENENTIS_APP_DATABASE_URL: urls().app, TENENTIS_AUTHZ_DATABASE_URL: urls().authz,
+  };
+  const { base, output } = await run('serve', env);
+  const child = running.at(-1)!;
+  let log = output;
+  child.stdout!.on('data', (chunk: Buffer) => (log += chunk.toString()));
+  const ops = /operations port on (http:[^"\s]+)/.exec(output)![1]!;
+  expect((await fetch(`${base}/readyz`)).status).toBe(200);
+  expect((await fetch(`${base}/metrics`)).status).toBe(404);
+  expect(await status(base!, world.tenantA.id, world.alice.token)).toBe(200);
+  const metrics = await (await fetch(`${ops}/metrics`)).text();
+  expect(metrics).toContain('tenentis_http_requests_total{method="GET",route="/v1/tenants/:tenantId/contacts",status="200"} 1');
+  expect(metrics).toMatch(/tenentis_db_pool_connections\{pool="app",state="open"\} [1-9]/);
+  expect(metrics).toContain('tenentis_event_loop_delay_p99_seconds');
+  expect(metrics).not.toContain(world.tenantA.id);
+
+  child.kill('SIGTERM');
+  const [code] = (await once(child, 'exit')) as [number];
+  expect(code, log).toBe(0);
+  const lines = log.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+  expect(lines.filter((l) => l.message === 'shutdown').map((l) => l.phase)).toEqual(['draining', 'closing', 'stopped']);
+  expect(lines.filter((l) => l.message === 'request').map((l) => l.route)).toEqual([null, '/v1/tenants/:tenantId/contacts']);
+  expect(log).not.toContain(world.alice.token);
+});

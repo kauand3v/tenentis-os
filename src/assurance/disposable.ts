@@ -7,6 +7,7 @@ import { createPool } from '../db/pools.ts';
 import { withTenantTransaction } from '../db/tenant-transaction.ts';
 import { JobQueue } from '../jobs/queue.ts';
 import { createInvitation } from '../tenancy/members.ts';
+import { sql } from '../db/sql.ts';
 import { defineField } from '../extensions/repository.ts';
 import { MembershipAuthorizer } from '../identity/authorizer.ts';
 import { createTrustedPrincipal, type TrustedPrincipal } from '../identity/principal.ts';
@@ -131,6 +132,7 @@ export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 
         await contacts.addNote(scope, contact.id, `Synthetic note ${label}`);
         await recordAuditEvent(scope, { eventType: 'assurance.seeded' });
         await queue.enqueue(scope, { type: 'assurance.synthetic', payload: null });
+        await scope.db.query(sql`INSERT INTO tenentis.idempotency_keys (key, request_hash) VALUES ('synthetic-key', ${randomBytes(32)})`);
       });
       await withTenantTransaction(members, context, (scope) => createInvitation(scope, { role: 'viewer' }));
       return { tenantId: tenant.id, subjectId: subject.id, principal, context };

@@ -50,7 +50,7 @@ describe('migration guard', () => {
       SELECT tenentis.apply_tenant_isolation('tenentis.tasks');
       DROP POLICY tenant_isolation ON ${C};
       CREATE POLICY tenant_isolation ON ${C} FOR ALL TO tenentis_app
-        USING (tenant_id = tenentis.current_tenant_id()) WITH CHECK (tenant_id = tenentis.current_tenant_id());`, { migrationsReviewedThrough: '0006' });
+        USING (tenant_id = tenentis.current_tenant_id()) WITH CHECK (tenant_id = tenentis.current_tenant_id());`, { migrationsReviewedThrough: '0008' });
     expect(findings).toEqual([]);
     expect(migrations).toEqual(['0099_change.sql']);
   });
