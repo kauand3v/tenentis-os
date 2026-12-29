@@ -12,11 +12,48 @@ concurrency:
   group: tenant-security-${{ github.ref }}
   cancel-in-progress: true
 
+# The names say what a red job means:
+#   code correctness         types, rules and logic; needs no database
+#   security verification    tenant isolation on the reference PostgreSQL
+#   database compatibility   the same on other versions and behind PgBouncer
+#   operational verification quickstart, backup, recovery, reference deployment
+# Nothing here validates an external system. Sign-in is tested with local
+# issuers; a hosted identity provider needs an account (docs/testing.md).
 jobs:
-  # Typecheck, lint, unit tests, security gate and the isolation demo on
-  # PostgreSQL 16 (the reference version).
-  gate:
+  code:
+    name: code correctness
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      # Includes: docs/openapi.json matches the routes.
+      - run: pnpm test:unit
+
+  # On its own: a new advisory, or a registry that is down, says nothing about the change.
+  dependencies:
+    name: known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm audit
+
+  gate:
+    name: security verification (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -44,9 +81,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test:unit
       - name: Tenant isolation security gate (real PostgreSQL 16)
         run: pnpm test:tenant
       - name: Isolation evidence demo
@@ -67,7 +101,9 @@ jobs:
 
   # The security gate on every other supported PostgreSQL major version.
   postgres-versions:
+    name: database compatibility (PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -104,7 +140,9 @@ jobs:
   # The security gate with the runtime roles going through PgBouncer in
   # transaction pooling mode (docker compose services from the quickstart).
   pgbouncer:
+    name: database compatibility (PgBouncer)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       TENENTIS_PG_SUPERUSER_PASSWORD: ci-only-disposable-password
       TENENTIS_TEST_DATABASE_ADMIN_URL: postgres://postgres:ci-only-disposable-password@127.0.0.1:54330/postgres
@@ -139,7 +177,9 @@ jobs:
 
   # Follows the Docker quickstart from docs/quickstart.md on a clean runner.
   docker-quickstart:
+    name: operational verification (quickstart, backup and restore)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -158,11 +198,39 @@ jobs:
         run: |
           set -a; . ./.env; set +a
           ./scripts/smoke-api.sh
-      - name: Security gate and demo against the compose test server
+      # The full gate against this server runs in the pgbouncer job.
+      - name: Isolation demo against the compose test server
         run: |
           set -a; . ./.env; set +a
-          pnpm test:tenant
           pnpm demo:isolation
+      - name: Operational checks and backup drill
+        run: |
+          set -a; . ./.env; set +a
+          pnpm db:check
+          ./scripts/backup-drill.sh
       - name: Logs on failure
         if: failure()
         run: docker compose --profile app --profile pgbouncer logs
+
+  recovery:
+    name: operational verification (failover, point-in-time recovery)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ./scripts/recovery-drill.sh
+
+  # Local stand-in for the identity provider; nothing is deployed.
+  reference-deployment:
+    name: operational verification (reference deployment)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./deploy/reference/smoke.sh
