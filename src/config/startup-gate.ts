@@ -1,6 +1,8 @@
 import { databaseUrlProblem } from '../db/target-host.ts';
 import { ROLE_ENV } from '../db/pools.ts';
+import { redactSecrets } from './redact.ts';
 import { runtimeMode, type RuntimeMode } from './runtime-mode.ts';
+import { readServerSettings } from './server-settings.ts';
 
 /**
  * Startup security gate. It runs before any network connection is made or
@@ -24,7 +26,23 @@ export const DEV_NON_LOOPBACK_ENV = 'TENENTIS_DEV_ALLOW_NON_LOOPBACK';
 /** Checks the API server's environment. Returns the mode, or throws with the full list of problems. */
 export function assertSecureServerConfig(env: NodeJS.ProcessEnv = process.env): RuntimeMode {
   const mode = modeOrProblem(env);
-  const problems = mode === 'production' ? productionServerProblems(env) : developmentServerProblems(env);
+  const problems = [...(mode === 'production' ? productionServerProblems(env) : developmentServerProblems(env)), ...readServerSettings(env).problems];
+  if (problems.length > 0) throw new InsecureConfigurationError(problems);
+  return mode;
+}
+
+/** Checks the job worker's environment. Its three pools and the signing key are all it needs. */
+export function assertSecureWorkerConfig(env: NodeJS.ProcessEnv = process.env): RuntimeMode {
+  const mode = modeOrProblem(env);
+  const { settings, problems: wrong } = readServerSettings(env);
+  const problems = [...wrong];
+  if (settings.jobSigningKeys.length === 0) problems.push('TENENTIS_JOB_SIGNING_KEYS is required to execute jobs');
+  if (mode === 'production') {
+    problems.push(...databaseProblems([ROLE_ENV.worker, ROLE_ENV.app, ROLE_ENV.authz], env));
+    for (const role of ['admin', 'migrator', 'eraser', 'members'] as const) {
+      if (env[ROLE_ENV[role]]) problems.push(`${ROLE_ENV[role]} must not be given to the job worker`);
+    }
+  }
   if (problems.length > 0) throw new InsecureConfigurationError(problems);
   return mode;
 }
@@ -57,7 +75,11 @@ function productionServerProblems(env: NodeJS.ProcessEnv): string[] {
   if (!audience?.trim()) problems.push('TENENTIS_OIDC_AUDIENCE is required in production');
   else if (audience !== audience.trim()) problems.push('TENENTIS_OIDC_AUDIENCE has leading or trailing spaces');
 
-  problems.push(...databaseProblems([ROLE_ENV.app, ROLE_ENV.authz], env));
+  problems.push(...databaseProblems([ROLE_ENV.app, ROLE_ENV.authz, ...(env[ROLE_ENV.members] ? [ROLE_ENV.members] : [])], env));
+  // The API process must not hold what it never uses.
+  for (const role of ['admin', 'migrator', 'eraser', 'worker'] as const) {
+    if (env[ROLE_ENV[role]]) problems.push(`${ROLE_ENV[role]} must not be given to the API server`);
+  }
   return problems;
 }
 
@@ -111,29 +133,5 @@ export function describeStartupFailure(error: unknown, env: NodeJS.ProcessEnv = 
   for (let e: unknown = error; e instanceof Error && parts.length < 4; e = e.cause) {
     parts.push(e.message || (e as NodeJS.ErrnoException).code || e.name);
   }
-  let text = parts.length > 0 ? parts.join(': ') : 'unknown error';
-  for (const secret of secretsIn(env)) text = text.replaceAll(secret, '[redacted]');
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1[redacted]@');
-}
-
-function secretsIn(env: NodeJS.ProcessEnv): string[] {
-  const secrets: string[] = [];
-  for (const [name, value] of Object.entries(env)) {
-    if (!value || !name.startsWith('TENENTIS_')) continue;
-    if (/PASSWORD/.test(name)) secrets.push(value);
-    if (name === 'TENENTIS_DEV_TOKENS') secrets.push(...value.split(',').map((entry) => entry.split(':')[0]!));
-    if (/_URL$/.test(name)) {
-      secrets.push(value);
-      const raw = /:\/\/[^:@/]*:([^@]*)@/.exec(value)?.[1];
-      if (raw) secrets.push(raw);
-      if (raw && URL.canParse(value)) {
-        try {
-          secrets.push(decodeURIComponent(raw));
-        } catch {
-          // not percent-encoded: the raw form is already listed
-        }
-      }
-    }
-  }
-  return secrets.filter((s) => s.length >= 4).sort((a, b) => b.length - a.length);
+  return redactSecrets(parts.length > 0 ? parts.join(': ') : 'unknown error', env);
 }

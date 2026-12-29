@@ -44,6 +44,16 @@ export class DatabaseUnavailableError extends TenentisError {
 }
 
 /**
+ * PostgreSQL ended the transaction because of a deadlock or a timeout. Everything
+ * was rolled back, so the caller may try again. `cause` is for server logs only.
+ */
+export class TransactionRefusedError extends TenentisError {
+  constructor(cause: unknown) {
+    super('try_again', 503, 'the operation could not be completed now; nothing was changed', { cause });
+  }
+}
+
+/**
  * The principal may not act in the requested tenant (no membership, inactive
  * membership, suspended tenant, disabled subject, missing permission). The
  * public message is deliberately uniform so callers cannot probe which tenants
@@ -76,5 +86,30 @@ export class ValidationError extends TenentisError {
 export class NotFoundError extends TenentisError {
   constructor(message = 'not found') {
     super('not_found', 404, message);
+  }
+}
+
+/** The request is valid but contradicts the current state, e.g. removing the last owner. */
+export class ConflictError extends TenentisError {
+  constructor(message: string, code = 'conflict') {
+    super(code, 409, message);
+  }
+}
+
+/** A rate limit was reached. `limitName` is for logs; the client learns only when to come back. */
+export class RateLimitedError extends TenentisError {
+  readonly limitName: string;
+  readonly retryAfterMs: number;
+  constructor(limitName: string, retryAfterMs: number) {
+    super('rate_limited', 429, 'too many requests; try again later');
+    this.limitName = limitName;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/** This process already handles as many requests as it accepts. Nothing was changed. */
+export class OverloadedError extends TenentisError {
+  constructor() {
+    super('overloaded', 503, 'the service is temporarily unavailable');
   }
 }

@@ -3,19 +3,23 @@ import pg from 'pg';
 /**
  * Connection pools, one per database role. A process only creates the pools it
  * needs: an API server needs `app` and `authz`; the migration CLI needs only
- * `migrator`; provisioning tools need `admin`.
+ * `migrator`; provisioning tools need `admin`. `members` (member management),
+ * `worker` (job hand-out) and `eraser` (tenant deletion) are optional.
  *
  * Credentials come exclusively from environment variables. Nothing here has a
  * default URL, so a missing variable fails at startup instead of silently
  * connecting with the wrong role.
  */
-export type DatabaseRole = 'app' | 'authz' | 'admin' | 'migrator';
+export type DatabaseRole = 'app' | 'authz' | 'admin' | 'migrator' | 'members' | 'worker' | 'eraser';
 
 export const ROLE_ENV: Readonly<Record<DatabaseRole, string>> = Object.freeze({
   app: 'TENENTIS_APP_DATABASE_URL',
   authz: 'TENENTIS_AUTHZ_DATABASE_URL',
   admin: 'TENENTIS_ADMIN_DATABASE_URL',
   migrator: 'TENENTIS_MIGRATOR_DATABASE_URL',
+  members: 'TENENTIS_MEMBERS_DATABASE_URL',
+  worker: 'TENENTIS_WORKER_DATABASE_URL',
+  eraser: 'TENENTIS_ERASER_DATABASE_URL',
 });
 
 export const EXPECTED_DB_USER: Readonly<Record<DatabaseRole, string>> = Object.freeze({
@@ -23,6 +27,9 @@ export const EXPECTED_DB_USER: Readonly<Record<DatabaseRole, string>> = Object.f
   authz: 'tenentis_authz',
   admin: 'tenentis_admin',
   migrator: 'tenentis_migrator',
+  members: 'tenentis_members',
+  worker: 'tenentis_worker',
+  eraser: 'tenentis_eraser',
 });
 
 export function databaseUrlFromEnv(role: DatabaseRole, env: NodeJS.ProcessEnv = process.env): string {
@@ -41,18 +48,20 @@ export interface PoolOptions {
   /**
    * Longest wait for one answer from the server. Default 35 s, a little more
    * than the 30 s server-side statement timeout, so it only acts when the
-   * network or the server has stalled. No limit for the migrator.
+   * network or the server has stalled. No limit for the migrator and the eraser.
    */
   readonly queryTimeoutMs?: number;
   /** Called when an idle pooled connection fails (network drop, server restart). */
   readonly onIdleClientError?: (error: Error) => void;
+  /** Called when a new connection cannot be made, or none becomes free in time. The caller still gets the error. */
+  readonly onConnectError?: (error: Error) => void;
 }
 
 export const CONNECT_TIMEOUT_MS = 5_000;
 export const QUERY_TIMEOUT_MS = 35_000;
 
 export function createPool(role: DatabaseRole, options: PoolOptions): pg.Pool {
-  const queryTimeoutMs = options.queryTimeoutMs ?? (role === 'migrator' ? undefined : QUERY_TIMEOUT_MS);
+  const queryTimeoutMs = options.queryTimeoutMs ?? (role === 'migrator' || role === 'eraser' ? undefined : QUERY_TIMEOUT_MS);
   const pool = new pg.Pool({
     connectionString: options.connectionString,
     max: options.max ?? 10,
@@ -76,6 +85,23 @@ export function createPool(role: DatabaseRole, options: PoolOptions): pg.Pool {
   // timeout) ends the process. The next query on the client still rejects, so
   // the operation fails and the connection is discarded.
   pool.on('connect', (client) => client.on('error', () => {}));
+  const { onConnectError } = options;
+  if (onConnectError) {
+    const connect = pool.connect.bind(pool) as (...args: unknown[]) => unknown;
+    // pool.query() calls connect(callback); everything here calls connect().
+    pool.connect = ((callback?: (error: Error | undefined, ...rest: unknown[]) => void) => {
+      if (callback) {
+        return connect((error: Error | undefined, ...rest: unknown[]) => {
+          if (error) onConnectError(error);
+          callback(error, ...rest);
+        });
+      }
+      return (connect() as Promise<unknown>).catch((error: Error) => {
+        onConnectError(error);
+        throw error;
+      });
+    }) as typeof pool.connect;
+  }
   return pool;
 }
 
@@ -112,6 +138,11 @@ export async function assertPoolRole(pool: pg.Pool, role: DatabaseRole): Promise
   if (row.rolsuper || row.rolbypassrls || row.rolcreaterole || row.rolcreatedb) {
     throw new Error(`database role ${expected} has elevated attributes; refusing to start`);
   }
+}
+
+/** Rejects when the pool cannot get an answer from the database. For readiness checks. */
+export async function pingPool(pool: pg.Pool): Promise<void> {
+  await pool.query('SELECT 1');
 }
 
 /**
