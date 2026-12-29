@@ -1,0 +1,5 @@
+# Migrations are identified by the checksum of their bytes, and scripts run in
+# Linux containers. A checkout must never rewrite line endings.
+* text=auto eol=lf
+*.sql text eol=lf
+*.sh text eol=lf
