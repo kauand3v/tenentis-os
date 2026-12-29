@@ -1,6 +1,9 @@
+import { readPage, type Page, type PageRequest } from '../db/page.ts';
 import { sql } from '../db/sql.ts';
 import type { TenantScope } from '../db/tenant-transaction.ts';
 import { ValidationError } from '../errors.ts';
+import { isUuid } from '../tenancy/context.ts';
+import { hasUnstorableText, UNSTORABLE_TEXT } from '../text.ts';
 
 /**
  * Tenant-scoped audit events, written in the SAME transaction as the change
@@ -25,6 +28,7 @@ export async function recordAuditEvent(scope: TenantScope, event: AuditEventInpu
   if (!EVENT_TYPE.test(event.eventType) || event.eventType.length > 120) {
     throw new ValidationError([`invalid audit event type "${event.eventType}"`]);
   }
+  if (hasUnstorableText([event.targetType, event.targetId, event.data])) throw new ValidationError([UNSTORABLE_TEXT]);
   await scope.db.query(sql`
     INSERT INTO tenentis.audit_events
       (tenant_id, actor_kind, actor_subject_id, event_type, target_type, target_id, data)
@@ -44,11 +48,27 @@ export interface AuditEventRow {
   occurred_at: Date;
 }
 
+export interface AuditFilter {
+  readonly eventType?: string;
+  readonly targetId?: string;
+  readonly actorId?: string;
+}
+
+/** The newest events of the tenant. */
 export async function listAuditEvents(scope: TenantScope, limit = 100): Promise<AuditEventRow[]> {
-  const bounded = Math.min(Math.max(1, Math.trunc(limit)), 500);
-  return scope.db.query<AuditEventRow>(sql`
-    SELECT id, event_type, actor_kind, actor_subject_id, target_type, target_id, data, occurred_at
-      FROM tenentis.audit_events
-     ORDER BY occurred_at DESC, id
-     LIMIT ${bounded}`);
+  return (await pageAuditEvents(scope, { limit })).data;
+}
+
+export async function pageAuditEvents(scope: TenantScope, options: PageRequest & AuditFilter = {}): Promise<Page<AuditEventRow>> {
+  const { eventType, targetId, actorId } = options;
+  if (actorId !== undefined && !isUuid(actorId)) throw new ValidationError(['actorId must be a UUID']);
+  return readPage<AuditEventRow>(scope, {
+    sort: '-occurred', direction: 'desc', key: sql`occurred_at`, keyType: 'timestamp', id: sql`id`, from: sql`tenentis.audit_events`,
+    columns: sql`id, event_type, actor_kind, actor_subject_id, target_type, target_id, data, occurred_at`,
+    where: [
+      ...(eventType === undefined ? [] : [sql`event_type = ${eventType}`]),
+      ...(targetId === undefined ? [] : [sql`target_id = ${targetId}`]),
+      ...(actorId === undefined ? [] : [sql`actor_subject_id = ${actorId}`]),
+    ],
+  }, options, { fallback: 100, max: 500 });
 }

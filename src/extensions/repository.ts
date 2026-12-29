@@ -4,6 +4,7 @@ import type { TenantScope } from '../db/tenant-transaction.ts';
 import { ValidationError } from '../errors.ts';
 import { CorePermissions, roleGrants } from '../identity/roles.ts';
 import { AuthorizationError } from '../errors.ts';
+import { hasUnstorableText } from '../text.ts';
 import {
   IDENTIFIER,
   MAX_FIELDS_PER_ENTITY,
@@ -59,6 +60,8 @@ export async function defineField(
   if (!roleGrants(scope.role, CorePermissions.manageFields)) throw new AuthorizationError('missing core.fields.manage');
   const def = validateFieldDefinition(input);
 
+  // One at a time per tenant and entity type, so that concurrent requests cannot exceed the limit together.
+  await scope.db.query(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`tenentis.fields:${scope.tenantId}:${def.entityType}`}, 0))`);
   const existing = await scope.db.query<{ n: number }>(sql`
     SELECT count(*)::int AS n FROM tenentis.field_definitions WHERE entity_type = ${def.entityType}`);
   if ((existing[0]?.n ?? 0) >= MAX_FIELDS_PER_ENTITY) {
@@ -101,8 +104,8 @@ export async function deprecateField(scope: TenantScope, entityType: string, key
 
 /**
  * Builds a safe containment filter for a custom field:
- * `custom_fields @> '{"<key>": <value>}'`, served by a jsonb_path_ops GIN
- * index. The key must be a defined field of the right type; the whole JSON
+ * `custom_fields @> '{"<key>": <value>}'`. It reads all records of the tenant: under
+ * row-level security PostgreSQL cannot use an index for `@>` (0008). The key must be a defined field of the right type; the whole JSON
  * document is a bind parameter, so neither key nor value reaches SQL text.
  */
 export function customFieldContainment(
@@ -115,7 +118,7 @@ export function customFieldContainment(
   const typeOk =
     (def.dataType === 'number' && typeof value === 'number' && Number.isFinite(value)) ||
     (def.dataType === 'boolean' && typeof value === 'boolean') ||
-    (['text', 'date', 'enum'].includes(def.dataType) && typeof value === 'string');
+    (['text', 'date', 'enum'].includes(def.dataType) && typeof value === 'string' && !hasUnstorableText(value));
   if (!typeOk) throw new ValidationError([`filter value for "${key}" has the wrong type`]);
   return JSON.stringify({ [key]: value });
 }

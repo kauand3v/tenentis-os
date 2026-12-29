@@ -18,6 +18,7 @@
     "test": "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:tenant && pnpm test:assurance",
     "db:bootstrap": "node src/cli/bootstrap.ts",
     "db:migrate": "node src/cli/migrate.ts",
+    "db:check": "node src/cli/check.ts",
     "dev:seed": "node src/cli/seed-dev.ts",
     "dev:serve": "node src/cli/serve.ts",
     "demo:isolation": "node src/cli/demo-isolation.ts",
@@ -29,6 +30,10 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/context-async-hooks": "3.2.0",
+    "@opentelemetry/core": "3.2.0",
+    "@opentelemetry/sdk-trace": "3.2.0",
     "@types/node": "22.20.8",
     "@types/pg": "8.23.1",
     "typescript": "5.9.3",

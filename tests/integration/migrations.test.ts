@@ -104,7 +104,7 @@ describe('fresh database: concurrent runners and forward-only application', () =
   it('five concurrent runners apply every migration exactly once', async () => {
     const dir = await migrationsCopy();
     await writeFile(
-      join(dir, '0004_probe_module.sql'),
+      join(dir, '0990_probe_module.sql'),
       `CREATE TABLE tenentis.probe_items (
          tenant_id uuid NOT NULL DEFAULT tenentis.current_tenant_id() REFERENCES tenentis.tenants (id),
          id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -114,13 +114,13 @@ describe('fresh database: concurrent runners and forward-only application', () =
     );
     const results = await Promise.all(Array.from({ length: 5 }, () => runMigrations(migratorUrl, dir)));
     const applied = results.flatMap((r) => r.applied).sort();
-    expect(applied).toEqual(['0001_tenancy_core.sql', '0002_extension_fields.sql', '0003_example_contacts_module.sql', '0004_probe_module.sql']);
+    expect(applied).toEqual([...(await loadMigrations()).map((f) => f.name), '0990_probe_module.sql']);
 
     const c = new pg.Client({ connectionString: migratorUrl });
     await c.connect();
     try {
       const { rows } = await c.query('SELECT version FROM tenentis.schema_migrations ORDER BY version');
-      expect(rows.map((r) => r.version)).toEqual(['0001', '0002', '0003', '0004']);
+      expect(rows.map((r) => r.version)).toEqual([...(await loadMigrations()).map((f) => f.version), '0990']);
       const rls = await c.query(
         "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'tenentis.probe_items'::regclass",
       );

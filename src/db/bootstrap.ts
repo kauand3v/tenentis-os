@@ -18,6 +18,10 @@ export interface BootstrapPasswords {
   readonly app: string;
   readonly authz: string;
   readonly admin: string;
+  /** Optional roles. Without a password they exist but cannot log in. */
+  readonly members?: string;
+  readonly worker?: string;
+  readonly eraser?: string;
 }
 
 export async function runBootstrap(privilegedUrl: string, passwords: BootstrapPasswords): Promise<void> {
@@ -30,8 +34,11 @@ export async function runBootstrap(privilegedUrl: string, passwords: BootstrapPa
       `SELECT set_config('tenentis_bootstrap.migrator_password', $1, true),
               set_config('tenentis_bootstrap.app_password', $2, true),
               set_config('tenentis_bootstrap.authz_password', $3, true),
-              set_config('tenentis_bootstrap.admin_password', $4, true)`,
-      [passwords.migrator, passwords.app, passwords.authz, passwords.admin],
+              set_config('tenentis_bootstrap.admin_password', $4, true),
+              set_config('tenentis_bootstrap.members_password', $5, true),
+              set_config('tenentis_bootstrap.worker_password', $6, true),
+              set_config('tenentis_bootstrap.eraser_password', $7, true)`,
+      [passwords.migrator, passwords.app, passwords.authz, passwords.admin, passwords.members ?? '', passwords.worker ?? '', passwords.eraser ?? ''],
     );
     await client.query(script);
     await client.query('COMMIT');

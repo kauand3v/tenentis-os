@@ -47,4 +47,8 @@ export const CorePermissions = Object.freeze({
   manageFields: definePermission('core.fields.manage', 'admin', 'Define tenant extension fields'),
   readFields: definePermission('core.fields.read', 'viewer', 'Read tenant extension field definitions'),
   readAudit: definePermission('core.audit.read', 'admin', 'Read tenant audit events'),
+  readMembers: definePermission('core.members.read', 'member', 'See who has access to the tenant'),
+  leaveTenant: definePermission('core.members.leave', 'viewer', 'Give up the own membership'),
+  manageMembers: definePermission('core.members.manage', 'admin', 'Invite, change and revoke members'),
+  manageJobs: definePermission('core.jobs.manage', 'admin', 'See background jobs and repeat failed ones'),
 });

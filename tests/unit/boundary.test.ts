@@ -15,7 +15,7 @@ const READ = definePermission('demo.read', 'viewer');
 const ADMIN_ONLY = definePermission('demo.admin', 'admin');
 
 /** Fake pool that records the SQL protocol of withTenantTransaction. */
-function fakePool(opts: { leaked?: boolean; failOn?: RegExp } = {}) {
+function fakePool(opts: { leaked?: boolean; failOn?: RegExp; currentRole?: string | null } = {}) {
   const log: string[] = [];
   const release = vi.fn();
   const client = {
@@ -25,6 +25,7 @@ function fakePool(opts: { leaked?: boolean; failOn?: RegExp } = {}) {
       if (text.includes('NULLIF(current_setting')) {
         return { rows: [opts.leaked ? { tenant_id: T, subject_id: null } : { tenant_id: null, subject_id: null }] };
       }
+      if (text.startsWith('SELECT m.role')) return { rows: opts.currentRole === null ? [] : [{ role: opts.currentRole ?? 'owner' }] };
       if (text.includes('set_config')) return { rows: [{ tenant_id: values?.[0], subject_id: values?.[1] }] };
       return { rows: [], command: text }; // PostgreSQL confirms COMMIT by name
     }),
@@ -46,10 +47,25 @@ describe('withTenantTransaction protocol', () => {
     expect(log[2]).toContain("set_config('statement_timeout', $3, true)");
     expect(log[2]).toContain("set_config('idle_in_transaction_session_timeout', $4, true)");
     expect(log[2]).toContain(JSON.stringify([T, S, '30s', '30s']));
-    expect(log[3]).toBe('SELECT $1 [1]');
-    expect(log[4]).toBe('COMMIT');
+    expect(log[3]).toMatch(/^SELECT m\.role FROM tenentis\.memberships/);
+    expect(log[4]).toBe('SELECT $1 [1]');
+    expect(log[5]).toBe('COMMIT');
     expect(release).toHaveBeenCalledWith(false);
     expect(log.some((l) => /^SET /i.test(l))).toBe(false); // never session-level SET
+  });
+
+  it('refuses work when the membership is gone or its role was lowered since authorization', async () => {
+    const ctx = issueAuthorizedContext({ tenantId: T, subjectId: S, role: 'admin' });
+    for (const currentRole of [null, 'member', 'viewer', 'nonsense']) {
+      const { pool, log } = fakePool({ currentRole });
+      const work = vi.fn();
+      await expect(withTenantTransaction(pool, ctx, work)).rejects.toMatchObject({ reason: 'membership changed since authorization' });
+      expect(work).not.toHaveBeenCalled();
+      expect(log.at(-1)).toBe('ROLLBACK');
+    }
+    for (const currentRole of ['admin', 'owner']) {
+      await expect(withTenantTransaction(fakePool({ currentRole }).pool, ctx, async (s) => s.role)).resolves.toBe('admin');
+    }
   });
 
   it('rolls back and returns the connection when work fails', async () => {

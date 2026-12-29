@@ -1,4 +1,5 @@
 import { ValidationError } from '../errors.ts';
+import { hasUnstorableText, UNSTORABLE_TEXT } from '../text.ts';
 
 /**
  * Tenant-defined extension fields: pure validation logic (no I/O).
@@ -66,6 +67,7 @@ export function validateFieldDefinition(input: {
   if (!(FIELD_DATA_TYPES as readonly string[]).includes(input.dataType)) {
     issues.push(`dataType must be one of ${FIELD_DATA_TYPES.join(', ')}`);
   }
+  if (hasUnstorableText([input.label, input.options])) issues.push(UNSTORABLE_TEXT);
   const raw = input.options ?? {};
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) issues.push('options must be an object');
   const opts = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -171,6 +173,7 @@ function checkValue(def: FieldDefinition, value: unknown): string | null {
     case 'text': {
       if (typeof value !== 'string') return `field "${def.key}" must be text`;
       const max = def.options.maxLength ?? MAX_TEXT_LENGTH;
+      if (hasUnstorableText(value)) return `field "${def.key}": ${UNSTORABLE_TEXT}`;
       if (value.length > max) return `field "${def.key}" exceeds ${max} characters`;
       return null;
     }

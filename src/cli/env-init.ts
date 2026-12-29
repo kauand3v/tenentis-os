@@ -39,6 +39,10 @@ const values: Record<string, string> = {
   'replace-app-password-16chars+': secret(),
   'replace-authz-password-16+': secret(),
   'replace-admin-password-16+': secret(),
+  'replace-members-password-16+': secret(),
+  'replace-worker-password-16+': secret(),
+  'replace-eraser-password-16+': secret(),
+  'replace-with-a-job-signing-key-of-32-characters': secret(48),
   'replace-with-a-long-random-token-a': `dev_${secret(24)}`,
   'replace-with-a-long-random-token-b': `dev_${secret(24)}`,
 };

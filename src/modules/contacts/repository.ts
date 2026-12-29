@@ -1,10 +1,12 @@
 import { recordAuditEvent } from '../../audit/audit.ts';
+import { readPage, type Page, type PageQuery, type PageRequest } from '../../db/page.ts';
 import { sql } from '../../db/sql.ts';
 import type { TenantScope } from '../../db/tenant-transaction.ts';
 import { NotFoundError, ValidationError } from '../../errors.ts';
 import { validateCustomFields, type CustomFieldValue } from '../../extensions/fields.ts';
 import { customFieldContainment, listFieldDefinitions } from '../../extensions/repository.ts';
 import { isUuid } from '../../tenancy/context.ts';
+import { hasUnstorableText, UNSTORABLE_TEXT } from '../../text.ts';
 import { requirePermission } from '../contract.ts';
 import { contactsModule } from './module.ts';
 
@@ -36,6 +38,7 @@ const ENTITY = 'contact';
 
 function validateCore(input: { displayName?: unknown; email?: unknown }, partial: boolean): string[] {
   const issues: string[] = [];
+  if (hasUnstorableText([input.displayName, input.email])) issues.push(UNSTORABLE_TEXT);
   if (!partial || input.displayName !== undefined) {
     if (typeof input.displayName !== 'string' || input.displayName.trim().length < 1 || input.displayName.length > 200) {
       issues.push('displayName must be 1-200 characters');
@@ -77,23 +80,38 @@ export async function getContact(scope: TenantScope, id: string): Promise<Contac
   return row;
 }
 
-export async function listContacts(
-  scope: TenantScope,
-  options: { limit?: number; customField?: { key: string; value: CustomFieldValue } } = {},
-): Promise<Contact[]> {
+const ORDERS = {
+  name: { direction: 'asc', key: sql`display_name`, keyType: 'text' },
+  created: { direction: 'asc', key: sql`created_at`, keyType: 'timestamp' },
+  '-created': { direction: 'desc', key: sql`created_at`, keyType: 'timestamp' },
+} as const satisfies Record<string, Pick<PageQuery, 'direction' | 'key' | 'keyType'>>;
+export type ContactOrder = keyof typeof ORDERS;
+export const CONTACT_ORDERS = Object.keys(ORDERS) as readonly ContactOrder[];
+
+export interface ContactFilter {
+  readonly customField?: { readonly key: string; readonly value: CustomFieldValue };
+  /** Exactly this address. */
+  readonly email?: string;
+}
+
+export async function listContacts(scope: TenantScope, options: { limit?: number } & ContactFilter = {}): Promise<Contact[]> {
+  return (await pageContacts(scope, options)).data;
+}
+
+export async function pageContacts(scope: TenantScope, options: PageRequest & ContactFilter & { sort?: string } = {}): Promise<Page<Contact>> {
   requirePermission(scope, P.read);
-  const limit = Math.min(Math.max(1, Math.trunc(options.limit ?? 50)), 200);
-  let filter = sql``;
+  const sort = options.sort ?? 'name';
+  if (!Object.hasOwn(ORDERS, sort)) throw new ValidationError([`sort must be one of ${CONTACT_ORDERS.join(', ')}`]);
+  const where = options.email === undefined ? [] : [sql`email = ${options.email}`];
   if (options.customField) {
     const defs = await listFieldDefinitions(scope, ENTITY);
     const containment = customFieldContainment(defs, options.customField.key, options.customField.value);
-    filter = sql`WHERE custom_fields @> ${containment}::jsonb`;
+    where.push(sql`custom_fields @> ${containment}::jsonb`);
   }
-  return scope.db.query<Contact>(sql`
-    SELECT id, display_name, email, custom_fields, created_by, created_at, updated_at
-      FROM tenentis.contacts ${filter}
-     ORDER BY display_name, id
-     LIMIT ${limit}`);
+  return readPage<Contact>(scope, {
+    sort, ...ORDERS[sort as ContactOrder], where, id: sql`id`, from: sql`tenentis.contacts`,
+    columns: sql`id, display_name, email, custom_fields, created_by, created_at, updated_at`,
+  }, options, { fallback: 50, max: 200 });
 }
 
 export async function updateContact(
@@ -140,6 +158,7 @@ export async function addNote(scope: TenantScope, contactId: string, body: unkno
   if (typeof body !== 'string' || body.length < 1 || body.length > 10_000) {
     throw new ValidationError(['body must be 1-10000 characters']);
   }
+  if (hasUnstorableText(body)) throw new ValidationError([UNSTORABLE_TEXT]);
   // The composite FK (tenant_id, contact_id) rejects contacts of other tenants
   // even though FK checks bypass RLS.
   let row: ContactNote | undefined;

@@ -30,6 +30,9 @@ export interface TestDatabaseUrls {
   admin: string;
   app: string;
   authz: string;
+  members: string;
+  worker: string;
+  eraser: string;
   migrator: string;
   privileged: string;
   database: string;
@@ -85,7 +88,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
   await server.end();
 
   const pw = () => randomBytes(24).toString('base64url');
-  const passwords = { migrator: pw(), app: pw(), authz: pw(), admin: pw() };
+  const passwords = { migrator: pw(), app: pw(), authz: pw(), admin: pw(), members: pw(), worker: pw(), eraser: pw() };
   const privileged = withDatabase(adminUrl, database);
   await runBootstrap(privileged, passwords);
   await runMigrations(withDatabase(adminUrl, database, 'tenentis_migrator', passwords.migrator));
@@ -94,6 +97,9 @@ export default async function setup(project: TestProject): Promise<() => Promise
     admin: withDatabase(adminUrl, database, 'tenentis_admin', passwords.admin, poolerUrl),
     app: withDatabase(adminUrl, database, 'tenentis_app', passwords.app, poolerUrl),
     authz: withDatabase(adminUrl, database, 'tenentis_authz', passwords.authz, poolerUrl),
+    members: withDatabase(adminUrl, database, 'tenentis_members', passwords.members, poolerUrl),
+    worker: withDatabase(adminUrl, database, 'tenentis_worker', passwords.worker, poolerUrl),
+    eraser: withDatabase(adminUrl, database, 'tenentis_eraser', passwords.eraser, poolerUrl),
     migrator: withDatabase(adminUrl, database, 'tenentis_migrator', passwords.migrator),
     privileged,
     database,

@@ -203,3 +203,42 @@ describe('concurrent tenants on a shared pool', () => {
     }
   });
 });
+
+it('parallel statements of one transaction reach the driver one at a time, also when nobody awaits them', async () => {
+  let running = 0;
+  let most = 0;
+  const order: string[] = [];
+  const watched = Object.assign(Object.create(pools.app) as Pools['app'], {
+    connect: async () => {
+      const client = await pools.app.connect();
+      return new Proxy(client, {
+        get(target, key) {
+          const value = Reflect.get(target, key) as unknown;
+          if (key !== 'query') return typeof value === 'function' ? value.bind(target) : value;
+          return async (...args: [string, unknown[]?]) => {
+            order.push(args[0].trim().split(/\s/)[0]!);
+            most = Math.max(most, ++running);
+            try {
+              return await target.query(...args);
+            } finally {
+              running -= 1;
+            }
+          };
+        },
+      });
+    },
+  });
+  const results = await withTenantTransaction(watched, ctxA, async (s) => {
+    const all = await Promise.allSettled([s.db.query(sql`SELECT 1 AS n`), s.db.query(sql`SELECT 2 AS n`)]);
+    void s.db.query(sql`SELECT 3 AS n`);
+    return all.map((r) => r.status);
+  });
+  expect(results).toEqual(['fulfilled', 'fulfilled']);
+  expect(most).toBe(1);
+  expect(order.slice(-4)).toEqual(['SELECT', 'SELECT', 'SELECT', 'COMMIT']);
+
+  // One that fails without being awaited still undoes the transaction.
+  await expect(withTenantTransaction(watched, ctxA, async (s) => {
+    s.db.query(sql`SELECT 1 / 0`).catch(() => {});
+  })).rejects.toThrow(/rolled back/);
+});

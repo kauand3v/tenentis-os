@@ -84,7 +84,7 @@ export async function createTwoTenantWorld(pools: Pools): Promise<TwoTenantWorld
 }
 
 /** A raw client connected as a role, for database-level assertions. */
-export async function rawClient(role: 'app' | 'authz' | 'admin' | 'migrator' | 'privileged'): Promise<pg.Client> {
+export async function rawClient(role: 'app' | 'authz' | 'admin' | 'migrator' | 'members' | 'worker' | 'eraser' | 'privileged'): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: urls()[role] });
   await client.connect();
   return client;
@@ -105,4 +105,13 @@ export async function asAppWithRawContext<T>(
   } finally {
     await client.query('ROLLBACK');
   }
+}
+
+/**
+ * Test files share one database and run at the same time, and a worker takes
+ * the jobs of every tenant. Whoever looks at jobs holds this lock meanwhile.
+ */
+export async function lockJobQueue(session: pg.Client): Promise<() => Promise<void>> {
+  await session.query("SELECT pg_advisory_lock(hashtext('tests: job queue'))");
+  return async () => void (await session.query("SELECT pg_advisory_unlock(hashtext('tests: job queue'))"));
 }

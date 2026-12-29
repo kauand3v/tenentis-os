@@ -52,6 +52,10 @@ const CASES: Broken[] = [
     findings: ['high fk-crosses-tenants:tenentis.contact_notes:loose_fk'], violated: ['cross-tenant-reference:tenentis.contact_notes:loose_fk'],
   },
   {
+    name: 'the application role reads every identity', sql: 'CREATE POLICY directory ON tenentis.subjects FOR SELECT TO tenentis_app USING (true)',
+    findings: ['medium global-table-reachable:tenentis.subjects'], violated: [],
+  },
+  {
     name: 'TRUNCATE granted', sql: 'GRANT TRUNCATE ON tenentis.contact_notes TO tenentis_app',
     findings: ['critical truncate-granted:tenentis.contact_notes:tenentis_app'], violated: ['privileged-role:tenentis_app:truncate'],
   },
@@ -85,7 +89,12 @@ const CASES: Broken[] = [
     findings: ['critical security-definer-reachable:public.sync()'], violated: [],
   },
   {
-    name: 'a global table that tenants can read', sql: 'GRANT SELECT ON tenentis.subjects TO tenentis_app',
+    // The policy still limits the grant to the caller's own row, and the analyzer proves it.
+    name: 'a wider grant on the identities, behind an own-row policy', sql: 'GRANT SELECT ON tenentis.subjects TO tenentis_app',
+    findings: ['info global-table-own-row:tenentis.subjects'], violated: [],
+  },
+  {
+    name: 'a global table that tenants can read', sql: 'ALTER TABLE tenentis.subjects DISABLE ROW LEVEL SECURITY',
     findings: ['medium global-table-reachable:tenentis.subjects'], violated: [],
   },
   {

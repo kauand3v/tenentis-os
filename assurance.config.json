@@ -7,8 +7,11 @@
     "tenentis.tenants": "id"
   },
   "globalTables": {
-    "tenentis.subjects": "Identities are shared across tenants; only the authz and admin roles can read them.",
+    "tenentis.subjects": "Identities are shared across tenants. The authz and admin roles read them all, tenentis_members sees the people of its tenant, and the application role only the caller's own id and status.",
     "tenentis.schema_migrations": "Migration bookkeeping; no tenant data and no runtime grants."
+  },
+  "ownRowTables": {
+    "tenentis.subjects": "id = tenentis.current_subject_id()"
   },
   "runtimeRoles": [
     "tenentis_app"
@@ -65,7 +68,8 @@
       "src/assurance/migration-guard.ts": "Reads catalogs of a disposable database.",
       "src/assurance/disposable.ts": "Creates disposable databases with synthetic principals.",
       "src/assurance/benchmark.ts": "Measures a disposable database.",
-      "src/assurance/gate.ts": "Read-only catalog connection."
+      "src/assurance/gate.ts": "Read-only catalog connection.",
+      "src/db/check.ts": "Operational checks as the migrator role: reads catalogs and statistics only, never tenant rows."
     }
   },
   "migrationsReviewedThrough": null,

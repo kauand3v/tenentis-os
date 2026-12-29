@@ -1,5 +1,7 @@
-import type { Pool, PoolClient, QueryResultRow } from 'pg';
-import { DatabaseUnavailableError, TenantContextError, TenentisError } from '../errors.ts';
+import pg, { type Pool, type PoolClient, type QueryResultRow } from 'pg';
+import { AuthorizationError, DatabaseUnavailableError, TenantContextError, TenentisError, TransactionRefusedError } from '../errors.ts';
+import { isMembershipRole, roleRank } from '../identity/roles.ts';
+import { SPAN_KIND, traced, type Tracing } from '../observability/tracing.ts';
 import { assertAuthorizedContext, type AuthorizedTenantContext } from '../tenancy/context.ts';
 import { isConnectionFailure } from './pools.ts';
 import { assertTenantSafeStatement, type SqlQuery } from './sql.ts';
@@ -22,6 +24,15 @@ export interface TenantScope {
   readonly db: TenantDb;
 }
 
+const contexts = new WeakMap<TenantScope, AuthorizedTenantContext>();
+
+/** @internal The authorized context a running tenant transaction belongs to. */
+export function contextOf(scope: TenantScope): AuthorizedTenantContext {
+  const ctx = contexts.get(scope);
+  if (!ctx) throw new TenantContextError('the scope does not belong to a tenant transaction');
+  return ctx;
+}
+
 /** Upper bounds for one tenant transaction, applied transaction-locally (pooler safe). */
 export const TENANT_STATEMENT_TIMEOUT = '30s';
 export const TENANT_IDLE_IN_TRANSACTION_TIMEOUT = '30s';
@@ -41,6 +52,20 @@ const LEAK_CHECK_QUERY =
   "SELECT NULLIF(current_setting('tenentis.tenant_id', true), '') AS tenant_id, " +
   "NULLIF(current_setting('tenentis.subject_id', true), '') AS subject_id";
 
+// Runs with the tenant context set, so RLS shows only this tenant and subject.
+const CURRENT_ACCESS_QUERY =
+  "SELECT m.role FROM tenentis.memberships m " +
+  "JOIN tenentis.tenants t ON t.id = m.tenant_id AND t.status = 'active' " +
+  "JOIN tenentis.subjects s ON s.id = m.subject_id AND s.status = 'active' " +
+  "WHERE m.tenant_id = $1 AND m.subject_id = $2 AND m.status = 'active'";
+
+// Deadlock, serialization failure, lock timeout, statement timeout: PostgreSQL answered, and rolled back.
+const RETRYABLE = new Set(['40P01', '40001', '55P03', '57014']);
+
+export interface TenantTransactionOptions {
+  readonly tracing?: Tracing;
+}
+
 /**
  * Runs `work` inside one explicit transaction whose tenant and subject context
  * are set with transaction-local `set_config(..., true)`.
@@ -54,10 +79,16 @@ const LEAK_CHECK_QUERY =
  *    operation fails, the leaked values are scrubbed on the server connection
  *    (so a transaction-mode pooler does not hand them to the next client), and
  *    the client connection is destroyed instead of being reused.
+ *  - Access is checked again as the first step of the transaction. The caller
+ *    was authorized earlier, on another connection, and may have waited for
+ *    this one since. A membership, tenant or subject deactivated in between is
+ *    refused, and so is a role that was lowered. A change committed later than
+ *    this check does not stop the transaction that is already running.
  *  - Any error rolls back. If ROLLBACK itself fails, the connection is
  *    destroyed rather than returned to the pool.
  *  - It never retries. DatabaseUnavailableError means that `work` never started,
- *    so a retry is safe. After any other lost connection the caller must not
+ *    and TransactionRefusedError that PostgreSQL rolled it back because of a
+ *    deadlock or a timeout, so a retry is safe after both. After any other lost connection the caller must not
  *    assume either outcome: the connection may have died during COMMIT.
  *  - It resolves only if PostgreSQL really committed.
  *  - The TenantDb handle is invalid once the transaction ends.
@@ -66,9 +97,20 @@ export async function withTenantTransaction<T>(
   pool: Pool,
   ctx: AuthorizedTenantContext,
   work: (scope: TenantScope) => Promise<T>,
+  options: TenantTransactionOptions = {},
 ): Promise<T> {
   assertAuthorizedContext(ctx);
+  return traced(options.tracing, 'tenentis.tenant_transaction', { kind: SPAN_KIND.client, attributes: { 'db.system.name': 'postgresql' } }, () =>
+    runTenantTransaction(pool, ctx, work, options),
+  );
+}
 
+async function runTenantTransaction<T>(
+  pool: Pool,
+  ctx: AuthorizedTenantContext,
+  work: (scope: TenantScope) => Promise<T>,
+  { tracing }: TenantTransactionOptions,
+): Promise<T> {
   const client = await pool.connect().catch((error: unknown) => {
     throw new DatabaseUnavailableError(error);
   });
@@ -76,11 +118,24 @@ export async function withTenantTransaction<T>(
   let destroyConnection = false;
   let open = true;
 
+  // One statement at a time, in the order of the calls. The driver used to queue
+  // them itself; it has deprecated that and pg 9 will refuse.
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <R>(run: () => Promise<R>): Promise<R> => {
+    const turn = last.then(run);
+    last = turn.catch(() => {});
+    return turn;
+  };
+
   const db: TenantDb = {
     async query<R extends QueryResultRow>(query: SqlQuery): Promise<R[]> {
       if (!open) throw new TenantContextError('tenant transaction has already ended');
       assertTenantSafeStatement(query);
-      const result = await client.query<R>(query.text, query.values as unknown[]);
+      // The verb only: SQL text names no values here, but it would be noise in every trace.
+      const verb = /^\s*([a-z]+)/i.exec(query.text)?.[1]?.toUpperCase() ?? 'QUERY';
+      const result = await inTurn(() => traced(tracing, verb, { kind: SPAN_KIND.client, attributes: { 'db.system.name': 'postgresql', 'db.operation.name': verb } }, () =>
+        client.query<R>(query.text, query.values as unknown[]),
+      ));
       return result.rows;
     },
     async one<R extends QueryResultRow>(query: SqlQuery): Promise<R | undefined> {
@@ -102,12 +157,20 @@ export async function withTenantTransaction<T>(
     if (set.rows[0]?.tenant_id !== ctx.tenantId || set.rows[0]?.subject_id !== ctx.subjectId) {
       throw new TenantContextError('failed to establish tenant context');
     }
+    const access = await client.query<{ role: string }>(CURRENT_ACCESS_QUERY, [ctx.tenantId, ctx.subjectId]);
+    const role = access.rows[0]?.role;
+    if (!isMembershipRole(role) || roleRank(role) < roleRank(ctx.role)) {
+      throw new AuthorizationError('membership changed since authorization');
+    }
 
     started = true;
-    const result = await work(Object.freeze({ tenantId: ctx.tenantId, subjectId: ctx.subjectId, role: ctx.role, db }));
+    const scope: TenantScope = Object.freeze({ tenantId: ctx.tenantId, subjectId: ctx.subjectId, role: ctx.role, db });
+    contexts.set(scope, ctx);
+    const result = await work(scope);
     open = false;
     // After a failed statement PostgreSQL answers COMMIT with ROLLBACK and no
     // error. If `work` caught that failure, its result must not look saved.
+    await last; // a statement nobody awaited still belongs to this transaction
     const end = await client.query('COMMIT');
     if (end.command !== 'COMMIT') {
       throw new Error('tenant transaction was rolled back: a statement failed and its error was ignored');
@@ -115,6 +178,7 @@ export async function withTenantTransaction<T>(
     return result;
   } catch (error) {
     open = false;
+    await last;
     let ended = false;
     if (error instanceof LeakedContextError) {
       destroyConnection = true;
@@ -140,6 +204,7 @@ export async function withTenantTransaction<T>(
       }
     }
     if (!started && !(error instanceof TenentisError) && isConnectionFailure(error)) throw new DatabaseUnavailableError(error);
+    if (error instanceof pg.DatabaseError && RETRYABLE.has(error.code ?? '')) throw new TransactionRefusedError(error);
     throw error;
   } finally {
     open = false;

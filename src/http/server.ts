@@ -78,9 +78,10 @@ const routes: readonly Route[] = [
       customField = { key: field, value: value as string | number | boolean };
     }
     const limit = query.get('limit');
-    const opts: Parameters<typeof contacts.listContacts>[1] = {};
-    if (limit !== null) opts.limit = Number(limit) || 50;
-    if (customField) opts.customField = customField;
+    const opts: Parameters<typeof contacts.listContacts>[1] = {
+      ...(limit === null ? {} : { limit: Number(limit) || 50 }),
+      ...(customField ? { customField } : {}),
+    };
     return { status: 200, body: { data: await contacts.listContacts(scope, opts) } };
   }),
   route('POST', '/v1/tenants/:tenantId/contacts', P.write, async (scope, { body }) => {

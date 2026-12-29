@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { guardMigrations } from '../../src/assurance/migration-guard.ts';
+import { applyAcceptances } from '../../src/assurance/policy-analyzer.ts';
 import { MIGRATIONS_DIR } from '../../src/db/migrate.ts';
 import { adminUrl, config } from '../support/assurance.ts';
 
@@ -41,7 +42,7 @@ describe('migration guard', () => {
     expect(findings.map((f) => `${f.severity} ${f.id}`)).toContain(expected);
   });
 
-  it('stays quiet for the current migrations, a new module table and a policy recreated unchanged', async () => {
+  it('stays quiet for a new module table and a policy recreated unchanged', async () => {
     const { findings, migrations } = await guard(`
       -- never DISABLE ROW LEVEL SECURITY here
       CREATE TABLE tenentis.tasks (tenant_id uuid NOT NULL DEFAULT tenentis.current_tenant_id(), id uuid NOT NULL, PRIMARY KEY (tenant_id, id));
@@ -49,9 +50,15 @@ describe('migration guard', () => {
       SELECT tenentis.apply_tenant_isolation('tenentis.tasks');
       DROP POLICY tenant_isolation ON ${C};
       CREATE POLICY tenant_isolation ON ${C} FOR ALL TO tenentis_app
-        USING (tenant_id = tenentis.current_tenant_id()) WITH CHECK (tenant_id = tenentis.current_tenant_id());`);
+        USING (tenant_id = tenentis.current_tenant_id()) WITH CHECK (tenant_id = tenentis.current_tenant_id());`, { migrationsReviewedThrough: '0004' });
     expect(findings).toEqual([]);
-    expect(migrations).toHaveLength(4);
+    expect(migrations).toEqual(['0099_change.sql']);
+  });
+
+  it('every finding of medium or above on the shipped migrations was accepted with a reason', async () => {
+    const { findings } = await guard('SELECT 1;');
+    const open = applyAcceptances(findings, config).filter((f) => !f.accepted && ['critical', 'high', 'medium'].includes(f.severity));
+    expect(open).toEqual([]);
   });
 
   it('compares only migrations after migrationsReviewedThrough', async () => {

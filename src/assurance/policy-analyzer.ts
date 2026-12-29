@@ -322,6 +322,14 @@ function checkUnclassified(snapshot: CatalogSnapshot, config: AssuranceConfig, a
     const scoped = inScope(r.name, config);
     if (scoped && isBaseTable(r) && tenantKey(r, config)) continue;
     if (r.name in config.globalTables) {
+      if (reachable.length > 0 && r.name in config.ownRowTables && onlyOwnRow(snapshot, config, r, reachable)) {
+        add({
+          rule: 'global-table-own-row', severity: 'info', object: r.name, summary: `Runtime roles can read one row of ${r.name}, the caller's own`,
+          evidence: `every policy that applies has "${config.ownRowTables[r.name]}"; reachable by ${reachable.join(', ')}`,
+          why: 'Declared in ownRowTables, and confirmed from the policies.', fix: 'Nothing to do while the policies stay this way.',
+        });
+        continue;
+      }
       const writes = reachable.filter((role) => r.privileges[role]!.some((p) => p !== 'SELECT'));
       if (reachable.length > 0) {
         add({
@@ -343,6 +351,18 @@ function checkUnclassified(snapshot: CatalogSnapshot, config: AssuranceConfig, a
       fix: 'Add a tenant key and policy, add its schema to the config, or declare it in globalTables with a reason.',
     });
   }
+}
+
+/** SELECT only, FORCE RLS, and every permissive policy limited by the declared condition. */
+function onlyOwnRow(snapshot: CatalogSnapshot, config: AssuranceConfig, table: RelationInfo, reachable: readonly string[]): boolean {
+  const [column, expression] = config.ownRowTables[table.name]!.split(/ = (.*)/s) as [string, string];
+  if (!table.rls || !table.forceRls) return false;
+  return reachable.every((name) => {
+    const role = snapshot.roles.find((r) => r.name === name);
+    if (!role || role.superuser || role.bypassRls || table.owner === name || table.privileges[name]!.some((p) => p !== 'SELECT')) return false;
+    const policies = snapshot.policies.filter((p) => p.table === table.name && p.permissive && appliesTo(p, role, 'SELECT'));
+    return policies.every((p) => p.using !== null && classifyExpression(p.using, column, [expression]) === 'bound');
+  });
 }
 
 function checkCrossTenantRoles(snapshot: CatalogSnapshot, config: AssuranceConfig, tables: RelationInfo[], add: Add): void {
