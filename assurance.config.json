@@ -50,6 +50,14 @@
         "tenentis.audit_events"
       ],
       "reason": "Member management. Bound to the tenant in the context like the application role; listed here because it registers new identities in the shared subjects table. Proven by tests/integration/member-management.test.ts."
+    },
+    {
+      "role": "tenentis_worker",
+      "access": "write",
+      "tables": [
+        "tenentis.jobs"
+      ],
+      "reason": "Hands out jobs of all tenants. No access to any other table; the work runs as the application role."
     }
   ],
   "tenantContextExpressions": [
@@ -69,6 +77,7 @@
       "src/db/bootstrap.ts": "Privileged one-time bootstrap; no request path.",
       "src/identity/authorizer.ts": "Issues authorized contexts after the membership check.",
       "src/jobs/tenant-job.ts": "Names a job's subject after checking the envelope signature.",
+      "src/jobs/worker.ts": "Hands out jobs on the worker role, which reaches the job table only; the work runs in withTenantTransaction.",
       "src/identity/adapters/oidc-token-verifier.ts": "Authentication adapter; verifies tokens.",
       "src/identity/adapters/static-token-verifier.ts": "Development-only authentication adapter.",
       "src/tenancy/provisioning.ts": "Audited provisioning on the admin role.",

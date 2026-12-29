@@ -5,6 +5,7 @@ import { runBootstrap } from '../db/bootstrap.ts';
 import { MIGRATIONS_DIR, runMigrations } from '../db/migrate.ts';
 import { createPool } from '../db/pools.ts';
 import { withTenantTransaction } from '../db/tenant-transaction.ts';
+import { JobQueue } from '../jobs/queue.ts';
 import { createInvitation } from '../tenancy/members.ts';
 import { defineField } from '../extensions/repository.ts';
 import { MembershipAuthorizer } from '../identity/authorizer.ts';
@@ -112,6 +113,7 @@ export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 
   const authz = createPool('authz', { connectionString: db.authz, max: 1 });
   const admin = createPool('admin', { connectionString: db.admin, max: 1 });
   const members = createPool('members', { connectionString: db.members, max: 1 });
+  const queue = new JobQueue([randomBytes(32).toString('base64url')]);
   try {
     const provisioning = new TenantProvisioning(admin, 'isolation-assurance');
     const authorizer = new MembershipAuthorizer(authz);
@@ -128,6 +130,7 @@ export async function seedSyntheticTenants(db: Pick<DisposableDatabase, 'app' | 
         const contact = await contacts.createContact(scope, { displayName: `Synthetic contact ${label}` });
         await contacts.addNote(scope, contact.id, `Synthetic note ${label}`);
         await recordAuditEvent(scope, { eventType: 'assurance.seeded' });
+        await queue.enqueue(scope, { type: 'assurance.synthetic', payload: null });
       });
       await withTenantTransaction(members, context, (scope) => createInvitation(scope, { role: 'viewer' }));
       return { tenantId: tenant.id, subjectId: subject.id, principal, context };

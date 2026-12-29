@@ -166,7 +166,7 @@ describe('schemas broken on purpose', () => {
     expect(analysis.findings.filter((f) => !['low', 'info'].includes(f.severity))).toEqual([]);
     expect(analysis.coverage.filter((c) => ['open', 'unproven'].includes(c.verdict))).toEqual([]);
     expect(scenarios.filter((s) => s.status !== 'held')).toEqual([]);
-    expect(analysis.tenantTables).toHaveLength(7);
+    expect(analysis.tenantTables).toHaveLength(8);
   });
 
   it('a restrictive tenant policy makes an open permissive one safe', async () => {

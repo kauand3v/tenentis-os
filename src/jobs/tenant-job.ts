@@ -18,9 +18,11 @@ import { assertAuthorizedContext, type AuthorizedTenantContext } from '../tenanc
  *    queued jobs stop working;
  *  - the handler runs inside withTenantTransaction and gets only a TenantScope.
  *
- * Not provided: payload encryption, and replay protection. A valid envelope can
- * run more than once until it expires, as with any at-least-once queue, so
- * handlers must be idempotent (`jobId` is stable across deliveries).
+ * Not provided: payload encryption. On an external queue there is no replay
+ * protection either: a valid envelope can run more than once until it expires,
+ * so handlers must be idempotent (`jobId` is stable across deliveries). The
+ * bundled PostgreSQL queue (queue.ts, worker.ts) closes that gap: a job and its
+ * completion are one transaction.
  */
 const PREFIX = 'tenentis-job.v1';
 const MAX_ENVELOPE_LENGTH = 256 * 1024;
@@ -32,7 +34,8 @@ export class JobRejectedError extends TenentisError {
   }
 }
 
-interface Envelope {
+/** @internal */
+export interface Envelope {
   readonly jobId: string;
   readonly type: string;
   readonly tenantId: string;
@@ -52,12 +55,13 @@ export function sealTenantJob(
   ctx: AuthorizedTenantContext,
   job: { type: string; payload: unknown; ttlSeconds?: number },
   now = Date.now(),
+  jobId: string = randomUUID(),
 ): string {
   assertAuthorizedContext(ctx);
   const ttl = job.ttlSeconds ?? 24 * 60 * 60;
   if (!(ttl > 0)) throw new Error('ttlSeconds must be positive');
   const envelope: Envelope = {
-    jobId: randomUUID(), type: job.type, tenantId: ctx.tenantId, subjectId: ctx.subjectId,
+    jobId, type: job.type, tenantId: ctx.tenantId, subjectId: ctx.subjectId,
     issuedAt: now, expiresAt: now + ttl * 1000, payload: job.payload ?? null,
   };
   const body = Buffer.from(JSON.stringify(envelope)).toString('base64url');
@@ -67,7 +71,8 @@ export function sealTenantJob(
   return sealed;
 }
 
-function open(keys: readonly string[], sealed: string, now: number): Envelope {
+/** @internal Checks signature and, unless `evenIfExpired`, the lifetime. */
+export function openEnvelope(keys: readonly string[], sealed: string, now: number, evenIfExpired = false): Envelope {
   if (typeof sealed !== 'string' || sealed.length > MAX_ENVELOPE_LENGTH || !sealed.startsWith(`${PREFIX}.`)) throw new JobRejectedError('not a job envelope');
   const [body, signature, ...rest] = sealed.slice(PREFIX.length + 1).split('.');
   if (!body || !signature || rest.length > 0) throw new JobRejectedError('not a job envelope');
@@ -79,7 +84,7 @@ function open(keys: readonly string[], sealed: string, now: number): Envelope {
   if (!valid) throw new JobRejectedError('invalid signature');
   // Signed by us, so the shape is what sealTenantJob wrote.
   const envelope = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Envelope;
-  if (envelope.expiresAt <= now) throw new JobRejectedError('expired');
+  if (!evenIfExpired && envelope.expiresAt <= now) throw new JobRejectedError('expired');
   if (envelope.issuedAt > now + CLOCK_SKEW_MS) throw new JobRejectedError('issued in the future');
   return envelope;
 }
@@ -107,7 +112,7 @@ export class TenantJobRunner {
 
   async run(sealed: string, now = Date.now()): Promise<unknown> {
     const { keys, authorizer, appPool, handlers } = this.#deps;
-    const job = open(keys, sealed, now);
+    const job = openEnvelope(keys, sealed, now);
     if (!Object.hasOwn(handlers, job.type)) throw new JobRejectedError(`no handler for "${job.type}"`);
     const handler = handlers[job.type]!;
     const ctx = await authorizer.authorizeSubject(createVerifiedSubject(job));
