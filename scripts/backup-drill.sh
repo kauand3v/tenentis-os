@@ -27,7 +27,8 @@ echo "1. dump"
 pg_dump --format=custom --file="$work/backup.dump" "$source_url"
 echo "2. restore into $copy"
 psql -qX -v ON_ERROR_STOP=1 "$source_url" -c "CREATE DATABASE $copy"
-pg_restore --exit-on-error --single-transaction --dbname="$copy_url" "$work/backup.dump"
+# Client tools 17 and later set transaction_timeout in the first lines, which a server before 17 does not know.
+pg_restore --file=- "$work/backup.dump" | sed '1,40{/^SET transaction_timeout = 0;$/d;}' | psql -qX -v ON_ERROR_STOP=1 --single-transaction "$copy_url" >/dev/null
 echo "3. bootstrap (connect rights and role timeouts are not part of the dump)"
 TENENTIS_BOOTSTRAP_DATABASE_URL="$copy_url" node src/cli/bootstrap.ts
 echo "4. compare rows"

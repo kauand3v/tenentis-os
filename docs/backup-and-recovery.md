@@ -37,7 +37,9 @@ moment between two writes. Results: [DATABASE_RELIABILITY](v020/DATABASE_RELIABI
    database and per-database role timeouts are not in a `pg_dump` file.
 5. **Check isolation before traffic returns:** `pnpm assurance analyze` and
    `pnpm db:check` on the restored database, exit code 0.
-6. **Repeat erasures.** A backup brings back tenants that were erased after it was
+6. **Use `pg_restore` of the server's major version.** Version 17 and later sets
+   `transaction_timeout`, which PostgreSQL 16 and older refuse. The drill removes that line.
+7. **Repeat erasures.** A backup brings back tenants that were erased after it was
    made. Compare the erasures since then (`core.tenant.erased` in the damaged
    database, or your own record) and erase them again.
 
