@@ -9,11 +9,9 @@ merged, tagged, published or deployed by this work.
 
 **Ready for review as a release candidate. Not ready to be released yet, and not production-ready.**
 
-Before the version is raised to 0.2.0:
-
-1. The changed workflow has to run and pass on GitHub. It never ran.
-2. Somebody other than the author has to review the change, first the five accepted findings on
-   migration `0005` ([why](ASSURANCE_EXPANSION.md#result-for-this-version)).
+Before the version is raised to 0.2.0, somebody other than the author has to review the change,
+first the five accepted findings on migration `0005`
+([why](ASSURANCE_EXPANSION.md#result-for-this-version)).
 
 ## Criteria
 
@@ -21,7 +19,7 @@ Before the version is raised to 0.2.0:
 |---|---|
 | Major new capabilities implemented | yes ([list](IMPLEMENTATION_STATUS.md)) |
 | Existing functionality intact | yes; every value exported by 0.1 is still exported |
-| All tests pass | locally yes, in CI not run |
+| All tests pass | yes, locally and on GitHub |
 | No security regression | none found; gate held on every version |
 | Documentation matches | reviewed; the OpenAPI document is compared with the routes by a test |
 | Migrations safe | rehearsed with existing rows; `0008` blocks writes to `contacts` while it builds indexes |
@@ -57,7 +55,18 @@ Before the version is raised to 0.2.0:
 | Benchmarks | run; see [PERFORMANCE](PERFORMANCE.md) |
 | Search for secrets in the change | none; no value of the local `.env` is in any file |
 
+### On GitHub
+
+All eleven jobs passed on commit `ec03969`
+([run](https://github.com/kauand3v/tenentis-os/actions/runs/52642695497)): the same test counts
+as above on PostgreSQL 14 to 18 and through PgBouncer, the gate on 16 and through PgBouncer, the
+quickstart, both drills, the reference deployment and `pnpm audit`.
+
 ### Failures on the way
+
+The first run on GitHub failed in one of eleven jobs. The backup drill could not restore into
+PostgreSQL 16 with client tools of a newer version. The script now handles that, and the
+[backup guide](../backup-and-recovery.md) mentions it.
 
 Two security tests failed once each on PostgreSQL 18. Both were tests that disturb each other in the
 shared test database: one test file deleted the jobs of another, and one counted the people of
