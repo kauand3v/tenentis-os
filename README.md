@@ -1,798 +1,609 @@
-# Tenentis OS
+<div align="center">
 
-**A tenant-isolation foundation for multi-tenant SaaS backends on PostgreSQL.**
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/assets/hero-mobile.svg">
+  <img src="docs/assets/hero.svg" width="100%" alt="TenentisOS. Security boundaries, enforced by design. A floor plan shows six sealed units, one per tenant. A request passes two checks in the corridor and reaches one unit only.">
+</picture>
 
-Tenentis OS is a small TypeScript library and reference API that makes the
-tenant boundary explicit and testable: verified identity, membership
-authorization, transaction-local tenant context, PostgreSQL Row-Level Security
-(RLS) with `FORCE`, least-privilege database roles, an append-only audit log,
-and validated JSONB extension fields. Products build their own modules on top
-of it.
+<h1>TenentisOS</h1>
 
-[![tenant-security](https://github.com/kauand3v/tenentis-os/actions/workflows/tenant-security.yml/badge.svg)](https://github.com/kauand3v/tenentis-os/actions/workflows/tenant-security.yml)
-![Node.js >= 22.18](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=nodedotjs&logoColor=white)
-![PostgreSQL 14-18 tested](https://img.shields.io/badge/PostgreSQL-14%E2%80%9318%20tested-4169E1?logo=postgresql&logoColor=white)
-![PgBouncer transaction mode tested](https://img.shields.io/badge/PgBouncer-transaction%20mode%20tested-555555)
-![Runtime dependencies: 2](https://img.shields.io/badge/runtime%20deps-2%20(pg%2C%20jose)-blue)
-![Status: pre-production](https://img.shields.io/badge/status-pre--production-orange)
-![License: proprietary](https://img.shields.io/badge/license-proprietary%20(all%20rights%20reserved)-lightgrey)
+**Enterprise Multi-Tenant Security & Isolation Platform**
 
-> **Status.** The tenant-isolation core is implemented and verified by an
-> automated security gate on real PostgreSQL (14 through 18, direct and through
-> PgBouncer). It is **not production-ready**: there are no metrics, no rate
-> limiting and no deployment configuration, and the OIDC token verifier has not been tested with
-> a hosted identity provider. The code is proprietary (see [License](#license)). See
-> [Maturity](#maturity) for the exact line.
+A security foundation for multi-tenant applications on PostgreSQL. It ties every request
+to a verified identity, an active membership and one tenant, and the database checks it again.
 
----
+[![tenant-security](https://github.com/kauand3v/tenentis-os/actions/workflows/tenant-security.yml/badge.svg?branch=main)](https://github.com/kauand3v/tenentis-os/actions/workflows/tenant-security.yml?query=branch%3Amain)
+[![Version](https://img.shields.io/github/package-json/v/kauand3v/tenentis-os?style=flat-square&label=version&labelColor=121715&color=1F9D6B)](package.json)
+[![PostgreSQL 14 to 18 tested](https://img.shields.io/badge/PostgreSQL-14%20to%2018%20tested-1F9D6B?style=flat-square&labelColor=121715&logo=postgresql&logoColor=white)](docs/testing.md#postgresql-versions)
+[![Status: pre-production](https://img.shields.io/badge/status-pre--production-8F9B96?style=flat-square&labelColor=121715)](docs/production-readiness.md)
 
-## Contents
+[See it work](#visual-demonstration) &nbsp;|&nbsp;
+[Architecture](#system-architecture) &nbsp;|&nbsp;
+[Quick start](#quick-start) &nbsp;|&nbsp;
+[Limitations](#security-limitations) &nbsp;|&nbsp;
+[Roadmap](#roadmap) &nbsp;|&nbsp;
+[Documentation](#project-links)
 
-- [What it does](#what-it-does)
-- [Architecture](#architecture)
-  - [Modules](#modules)
-  - [Request lifecycle](#request-lifecycle)
-  - [Authentication and authorization flow](#authentication-and-authorization-flow)
-  - [Database architecture](#database-architecture)
-  - [Isolation model and security boundaries](#isolation-model-and-security-boundaries)
-  - [Connection pooling and PgBouncer](#connection-pooling-and-pgbouncer)
-- [Technology stack](#technology-stack)
-- [Repository structure](#repository-structure)
-- [Getting started](#getting-started)
-  - [Prerequisites](#prerequisites)
-  - [Docker quickstart](#docker-quickstart)
-  - [Local development without the API container](#local-development-without-the-api-container)
-  - [Configuration and environment variables](#configuration-and-environment-variables)
-- [HTTP API](#http-api)
-- [Database setup and migrations](#database-setup-and-migrations)
-- [Testing and CI](#testing-and-ci)
-- [PgBouncer configuration](#pgbouncer-configuration)
-- [Troubleshooting](#troubleshooting)
-- [Deployment guidance](#deployment-guidance)
-- [Maturity](#maturity)
-- [Security](#security)
-- [Roadmap](#roadmap)
-- [Documentation map](#documentation-map)
-- [Contributing](#contributing)
-- [License](#license)
+</div>
 
----
+> [!IMPORTANT]
+> TenentisOS 0.1.0 is **not production-ready**. The isolation core is implemented and tested on real
+> PostgreSQL. It has never been deployed, has not been tested with a hosted identity provider, and
+> has had no independent security review. See [Security limitations](#security-limitations).
 
-## What it does
+## Project identity
 
-Every capability below is implemented in `src/` or `db/` and covered by the
-test suites named in [Testing and CI](#testing-and-ci).
+A building with many tenants depends on its party walls. Each tenant has one door, the corridor is
+controlled, and a mistake in one unit does not open the next. TenentisOS applies that plan to
+software: the tenants share one database, and the walls between them are explicit, enforced and tested.
 
-| Capability | Where |
+| Question | Answer |
 |---|---|
-| Four least-privilege PostgreSQL roles (`tenentis_app`, `tenentis_authz`, `tenentis_admin`, `tenentis_migrator`), none superuser, none `BYPASSRLS`, none inheriting | `db/bootstrap/001_roles_and_database.sql`, `src/db/bootstrap.ts` |
-| `ENABLE` + `FORCE ROW LEVEL SECURITY` on every table, one isolation policy per tenant table | `db/migrations/0001_tenancy_core.sql` (`apply_tenant_isolation`) |
-| Tenant context set only transaction-locally (`set_config(..., true)`), leak detection on pooled connections, server-side statement and idle-in-transaction timeouts | `src/db/tenant-transaction.ts` |
-| Tenant identity from a verified principal plus an active membership, never from headers | `src/identity/`, `src/http/boundary.ts` |
-| Ordered membership roles (`viewer` < `member` < `admin` < `owner`) and per-operation permissions | `src/identity/roles.ts` |
-| Composite foreign keys `(tenant_id, id)` so references cannot cross tenants | migrations 0001 to 0003 |
-| Append-only audit log, written in the same transaction as the change, enforced by triggers | `src/audit/audit.ts`, migration 0001 |
-| Tenant-defined extension fields (JSONB) with typed validation and safe containment filters | `src/extensions/`, migration 0002 |
-| Module contract and one reference module (`contacts`) | `src/modules/` |
-| Transport-neutral request boundary and a dependency-free `node:http` JSON API | `src/http/` |
-| SQL only through a `sql` tagged template (bind parameters) with a statement guard inside tenant transactions | `src/db/sql.ts` |
-| Migration runner: ordered files, per-file transaction, checksums, history validation, advisory lock, safe concurrent runs | `src/db/migrate.ts` |
-| A one-command isolation demo that attacks a disposable database and prints evidence | `pnpm demo:isolation` |
-| A repository linter for formatting and tenant-security rules | `pnpm lint` (`tools/lint.ts`) |
+| **What it is** | A TypeScript library, a reference HTTP API, and tools that attack and audit tenant isolation |
+| **Who it is for** | Teams that build SaaS or internal platforms where customers share a PostgreSQL database |
+| **What it is not** | A CRM, a billing system, a hosted service or a certification |
+| **Version** | 0.1.0, described here as it is on `main` |
+| **Maintainer** | Kauan Oliveira ([@kauand3v](https://github.com/kauand3v)) |
 
-What it is **not**: a CRM, a billing system or a finished SaaS product. The
-`contacts` module exists only to prove the module contract end to end.
+The `v1.0.0` tag marks the original empty scaffold of this repository. It is not a newer version.
 
----
+## Product overview
 
-## Architecture
+**The purpose of TenentisOS is to prevent one tenant from accessing another tenant's data, even when
+application logic, database access or an authorization check is wrong.**
 
-Tenentis OS is a single TypeScript package: a modular monolith library that a
-product embeds, not a set of services.
+It does this with independent layers. The application decides who may enter a tenant. PostgreSQL then
+limits what each transaction can reach, whatever the query says. A third layer, the assurance tools,
+attacks the first two in CI and reports exactly what held.
 
-```mermaid
-flowchart TB
-  subgraph Product["Product process (e.g. the reference API)"]
-    T["Transport<br/>node:http server or any framework adapter"]
-    B["TenantBoundary<br/>src/http/boundary.ts"]
-    V["PrincipalVerifier adapter<br/>OidcTokenVerifier, or<br/>StaticTokenVerifier (dev only)"]
-    A["MembershipAuthorizer<br/>src/identity/authorizer.ts"]
-    TX["withTenantTransaction<br/>src/db/tenant-transaction.ts"]
-    M["Module operations<br/>receive a TenantScope only"]
-    AU["recordAuditEvent<br/>same transaction"]
-  end
-  subgraph Ops["Operator tools (separate credentials)"]
-    BS["pnpm db:bootstrap<br/>superuser, once"]
-    MG["pnpm db:migrate<br/>tenentis_migrator"]
-    PV["TenantProvisioning<br/>tenentis_admin"]
-  end
-  DB[("PostgreSQL 14-18<br/>schema tenentis<br/>FORCE RLS, composite FKs,<br/>append-only audit")]
+That is a design goal backed by tests, not a guarantee for every deployment. The
+[limitations](#security-limitations) state where it ends.
 
-  T --> B --> V
-  B --> A
-  B --> TX --> M
-  M --> AU
-  A -- "pool: tenentis_authz (SELECT only)" --> DB
-  TX -- "pool: tenentis_app (RLS bound)" --> DB
-  BS --> DB
-  MG --> DB
-  PV -- "pool: tenentis_admin" --> DB
-```
+## Why tenant isolation matters
 
-### Modules
+In a shared database, the distance between two customers is often a single `WHERE tenant_id = ...`.
+One forgotten filter, one trusted header or one reused connection can show a customer someone else's records.
+Ordinary tests rarely notice, because the feature still works for the tenant that tests it.
 
-| Module | Files | Responsibility |
-|---|---|---|
-| SQL builder | `src/db/sql.ts` | `sql` tagged template: every interpolation becomes a bind parameter; rejects transaction control, session changes, DDL and `set_config` inside tenant transactions |
-| Pools | `src/db/pools.ts` | One `pg` pool per role, URLs only from the environment, no client startup parameters (PgBouncer compatible), `assertPoolRole` startup check |
-| Tenant transaction | `src/db/tenant-transaction.ts` | `BEGIN`, leak check, transaction-local context and timeouts, `COMMIT`/`ROLLBACK`, destroy connections on any doubt |
-| Bootstrap | `src/db/bootstrap.ts`, `db/bootstrap/` | Privileged, idempotent creation of roles, grants, schema and per-role timeouts |
-| Migrations | `src/db/migrate.ts`, `db/migrations/` | Ordered SQL files, checksums, history validation, advisory lock |
-| Identity | `src/identity/principal.ts`, `authorizer.ts`, `roles.ts` | `TrustedPrincipal`, `PrincipalVerifier` contract, membership authorization, roles and permissions |
-| OIDC verifier | `src/identity/adapters/oidc-token-verifier.ts` | Verifies JWT access tokens of one OpenID Connect provider (signature, algorithm, issuer, audience, expiry) |
-| Dev verifier | `src/identity/adapters/static-token-verifier.ts` | Static bearer tokens for development and tests; refused in production |
-| Startup gate | `src/config/` | Runtime mode (unset `NODE_ENV` means production); refuses to start in production without OIDC and verified database TLS |
-| Tenancy | `src/tenancy/context.ts`, `provisioning.ts` | Unforgeable authorized context objects; tenant lifecycle, subjects and memberships (audited) |
-| Audit | `src/audit/audit.ts` | Append-only tenant and platform events |
-| Extensions | `src/extensions/` | Field definitions (`text`, `number`, `boolean`, `date`, `enum`), validation, containment filters |
-| Module contract | `src/modules/contract.ts` | `defineModule`, `ModuleRegistry`, `requirePermission` |
-| Reference module | `src/modules/contacts/` | Contacts and notes with custom fields and audit |
-| HTTP | `src/http/boundary.ts`, `server.ts` | `TenantBoundary` (`authorize` then `execute`) and the reference JSON API |
-| CLIs | `src/cli/` | `bootstrap`, `migrate`, `seed-dev`, `serve`, `demo-isolation`, `env-init` |
-
-### Request lifecycle
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant C as Client
-  participant H as node:http server
-  participant B as TenantBoundary
-  participant V as PrincipalVerifier
-  participant Z as MembershipAuthorizer (tenentis_authz)
-  participant P as PostgreSQL
-  participant X as withTenantTransaction (tenentis_app)
-
-  C->>H: POST /v1/tenants/{tenantId}/contacts (Bearer token, JSON body)
-  H->>H: match route, decode path (malformed encoding gives 400)
-  H->>B: authorize(headers, requestedTenantId from the route)
-  B->>V: verify(credentials)
-  V-->>B: TrustedPrincipal (issuer, subject) or null (401)
-  B->>Z: authorize(principal, requestedTenantId)
-  Z->>P: SELECT subject, tenant, membership
-  Z-->>B: AuthorizedTenantContext(tenant, subject, role) or 403
-  B->>B: role >= permission.minimumRole, else 403
-  H->>H: read and parse the body (only now, outside any transaction)
-  H->>B: authorize again (the upload time was client-controlled)
-  B-->>H: fresh AuthorizedTenantContext or 401/403
-  H->>X: execute(ctx, handler)
-  X->>P: BEGIN, leak check, set_config(tenant, subject, timeouts, local)
-  X->>P: module SQL (RLS binds every row to the tenant), audit insert
-  X->>P: COMMIT (context discarded) or ROLLBACK
-  X-->>H: result
-  H-->>C: 201 JSON
-```
-
-Two ordering choices matter: authentication and authorization run **before**
-the body is read, so anonymous or foreign callers are rejected without their
-input being parsed, and the body is read **outside** the database transaction,
-so a slow client cannot hold a connection open. Because the client controls how
-long the upload takes, requests with a body are **authorized again** after it
-arrives, so a membership revoked or a role downgraded during a slow upload is
-not acted on (tested).
-
-### Authentication and authorization flow
-
-1. **Authentication.** A `PrincipalVerifier` turns request credentials into a
-   `TrustedPrincipal` (`issuer` + `subject`). Only verifiers can create one;
-   the object is branded in-process and cannot be forged from plain data.
-   `TENENTIS_AUTH` selects `OidcTokenVerifier` (access tokens from an OpenID
-   Connect provider; the login itself happens in the client application) or the
-   default `StaticTokenVerifier`, which is development-only and refused in
-   production (also when `NODE_ENV` is unset). See [docs/authentication.md](docs/authentication.md).
-2. **Tenant selection.** The tenant id comes from the route
-   (`/v1/tenants/:tenantId/...`). Headers such as `X-Tenant-Id` are never read.
-   The route value is only a selector.
-3. **Membership authorization.** `MembershipAuthorizer` uses the SELECT-only
-   `tenentis_authz` role and requires an active subject, an active tenant and an
-   active membership. Every failure returns the same `403` body, so callers
-   cannot probe which tenants exist.
-4. **Permission check.** Each operation declares a permission with a minimum
-   role (for example `contacts.delete` needs `admin`).
-5. **Execution.** The handler gets a `TenantScope` inside a tenant transaction.
-   Module code never sees a pool, a raw client or a tenant id parameter.
-
-### Database architecture
-
-All objects live in schema `tenentis`, owned by `tenentis_migrator`.
-
-```mermaid
-erDiagram
-  tenants ||--o{ memberships : has
-  subjects ||--o{ memberships : holds
-  tenants ||--o{ audit_events : "scopes (nullable for platform events)"
-  tenants ||--o{ field_definitions : defines
-  tenants ||--o{ contacts : owns
-  contacts ||--o{ contact_notes : "has (FK on tenant_id, contact_id)"
-
-  tenants {
-    uuid id PK
-    text slug UK
-    text status "provisioning | active | suspended | archived"
-  }
-  subjects {
-    uuid id PK
-    text issuer "unique with external_id"
-    text external_id
-    text status "active | disabled"
-  }
-  memberships {
-    uuid tenant_id PK
-    uuid subject_id PK
-    text role "viewer | member | admin | owner"
-    text status "invited | active | suspended | revoked"
-  }
-  audit_events {
-    uuid id PK
-    uuid tenant_id
-    text event_type
-    jsonb data
-  }
-  field_definitions {
-    uuid tenant_id PK
-    uuid id PK
-    text entity_type
-    text key
-    text data_type
-  }
-  contacts {
-    uuid tenant_id PK
-    uuid id PK
-    text display_name
-    jsonb custom_fields
-  }
-  contact_notes {
-    uuid tenant_id PK
-    uuid id PK
-    uuid contact_id
-  }
-```
-
-| Migration | Contents |
+| Common mistake | What TenentisOS does about it |
 |---|---|
-| `0001_tenancy_core.sql` | Context accessors, `apply_tenant_isolation()`, tenants, subjects, memberships, audit events, lifecycle and append-only triggers, grants, role policies |
-| `0002_extension_fields.sql` | `field_definitions` with RLS |
-| `0003_example_contacts_module.sql` | `contacts` and `contact_notes`, composite keys, GIN index on `custom_fields` |
+| A query forgets the tenant filter | Row-Level Security returns only the current tenant's rows |
+| The client sends another tenant's id | The id is only a selector. An active membership decides |
+| A pooled connection keeps the previous tenant | Context ends with the transaction, and every connection is checked before use |
+| A foreign key points into another tenant | Keys include the tenant, so the reference is rejected |
+| A migration weakens a policy | The migration guard compares the database before and after |
 
-Details: [docs/architecture/multi-tenancy.md](docs/architecture/multi-tenancy.md).
+## Core security principles
 
-### Isolation model and security boundaries
+1. **Identity is verified, never declared.** Tenant headers such as `X-Tenant-Id` are not read.
+2. **Membership grants access.** A valid token alone opens nothing.
+3. **The database enforces the boundary again.** Application code is assumed to contain mistakes.
+4. **No context means no data.** Missing context matches no rows. Malformed context raises an error.
+5. **Each credential does one job.** Runtime, authorization, provisioning and migration use separate roles.
+6. **Claims need evidence.** A check that had nothing to test counts as incomplete, never as passed.
 
-| Role | Used by | Can | Cannot |
-|---|---|---|---|
-| superuser | `pnpm db:bootstrap`, test setup | create roles, grants, schema | is never given to an application process |
-| `tenentis_migrator` | `pnpm db:migrate` | own and change the schema | read tenant rows (FORCE RLS), modify audit, create roles |
-| `tenentis_app` | runtime request handling | DML on module tables through RLS, read its own tenant and memberships, append audit | bypass or disable RLS, `SET ROLE`, DDL, `GRANT`, `TRUNCATE`, change tenants or memberships |
-| `tenentis_authz` | membership checks | SELECT tenants, subjects, memberships | write anything, read module data |
-| `tenentis_admin` | provisioning | create tenants, subjects, memberships, append platform audit | read or write module data, delete core rows |
+## Verified badges
 
-Tenant context lives in `tenentis.tenant_id` and `tenentis.subject_id`, set with
-`set_config(name, value, true)` inside the transaction. Missing context makes
-every policy match nothing (reads return no rows, writes are rejected).
-Malformed context raises an error. Neither case falls back to "all tenants".
+Each badge points to something you can check. There are none for compliance, certification or production use.
 
-**In the threat model:** client-supplied tenant ids (headers, body, route),
-missing or malformed context, a forgotten `WHERE tenant_id` in module code,
-cross-tenant ids, foreign keys pointing across tenants, context leaking between
-pooled connections, failed rollbacks, misconfigured connection strings, and the
-app role trying to escalate.
+| Badge | What it is based on |
+|---|---|
+| [![tenant-security](https://github.com/kauand3v/tenentis-os/actions/workflows/tenant-security.yml/badge.svg?branch=main)](https://github.com/kauand3v/tenentis-os/actions/workflows/tenant-security.yml?query=branch%3Amain) | Live result of the [workflow](.github/workflows/tenant-security.yml) on `main` |
+| [![Version](https://img.shields.io/github/package-json/v/kauand3v/tenentis-os?style=flat-square&label=version&labelColor=121715&color=1F9D6B)](package.json) | Read live from [`package.json`](package.json) |
+| [![PostgreSQL 14 to 18 tested](https://img.shields.io/badge/PostgreSQL-14%20to%2018%20tested-1F9D6B?style=flat-square&labelColor=121715&logo=postgresql&logoColor=white)](docs/testing.md#postgresql-versions) | CI jobs `gate` (16) and `postgres-versions` (14, 15, 17, 18) |
+| [![PgBouncer transaction mode tested](https://img.shields.io/badge/PgBouncer-transaction%20mode%20tested-1F9D6B?style=flat-square&labelColor=121715)](docs/pgbouncer.md) | CI job `pgbouncer`, with PgBouncer 1.26 |
+| [![373 tests](https://img.shields.io/badge/tests-373%20in%20three%20suites-1F9D6B?style=flat-square&labelColor=121715&logo=vitest&logoColor=white)](docs/testing.md) | 194 unit, 128 tenant security, 51 assurance |
+| [![Docker Compose for development](https://img.shields.io/badge/Docker%20Compose-development%20only-1F9D6B?style=flat-square&labelColor=121715&logo=docker&logoColor=white)](docker-compose.yml) | CI job `docker-quickstart` runs it on a clean machine |
+| [![Node.js 22.18 or newer](https://img.shields.io/badge/Node.js-22.18%20or%20newer-1F9D6B?style=flat-square&labelColor=121715&logo=nodedotjs&logoColor=white)](package.json) | `engines` in `package.json`. CI uses Node.js 22 |
+| [![TypeScript 5.9](https://img.shields.io/badge/TypeScript-5.9%20strict-1F9D6B?style=flat-square&labelColor=121715&logo=typescript&logoColor=white)](tsconfig.json) | `devDependencies` and `tsconfig.json` |
+| [![Status: pre-production](https://img.shields.io/badge/status-pre--production-8F9B96?style=flat-square&labelColor=121715)](docs/production-readiness.md) | [Production readiness review](docs/production-readiness.md) |
+| [![License: proprietary](https://img.shields.io/badge/license-proprietary-8F9B96?style=flat-square&labelColor=121715)](LICENSE) | [`LICENSE`](LICENSE) |
+| [![Security reports: not in public issues](https://img.shields.io/badge/security%20reports-not%20in%20public%20issues-8F9B96?style=flat-square&labelColor=121715)](#security-reporting) | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 
-**Outside it:** a fully compromised application process can run arbitrary SQL
-as `tenentis_app` and pick any tenant id with its own `set_config`. RLS then
-limits it to what that role can do in one tenant, but cannot stop it choosing
-the tenant. This is inherent to setting-based RLS; membership authorization in
-the application is the primary control. Superusers, migrator credentials and the
-bootstrap process are trusted. Full threat model:
-[docs/architecture/security.md](docs/architecture/security.md).
+## Visual demonstration
 
-### Connection pooling and PgBouncer
+### Where a request is stopped
 
-```mermaid
-flowchart LR
-  API["API process<br/>pools: app, authz"] -->|"6432, transaction mode"| PGB["PgBouncer 1.26<br/>auth_query, SCRAM"]
-  PGB --> PG[("PostgreSQL")]
-  MIG["db:migrate / db:bootstrap"] -->|"direct 5432 (recommended)"| PG
-```
+<p><img src="docs/assets/tenant-boundary.svg" width="100%" alt="Three walls: identity, membership and row policy. Alice opens tenant A and gets 200 with only A rows. A query that forgets the tenant filter still returns only A rows and zero rows of B. Alice opens tenant B and is refused with 403 at membership. A request without a token is refused with 401 at identity."></p>
 
-The core works behind PgBouncer in **transaction** pooling mode, which was
-verified (see [PgBouncer configuration](#pgbouncer-configuration)). The
-properties that make this safe:
+*Illustration with a fictional user. The integration tests check each of these outcomes.*
 
-- Tenant context and timeouts are set with `set_config(..., true)` inside each
-  transaction, so nothing survives into the next transaction on the same server
-  connection.
-- Pools send no startup parameters (PgBouncer rejects unknown ones). Timeouts
-  are role defaults set by bootstrap and are also set per transaction.
-- If a connection is found carrying leaked session-level context, the core
-  scrubs it on the server, commits, destroys the client and fails the
-  operation. The scrub matters because destroying a client does not close
-  PgBouncer's server connection.
-- `node-pg` uses unnamed prepared statements, which work with
-  `max_prepared_statements` both disabled and enabled.
+### The isolation demo
 
----
+<p>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/isolation-demo-still.webp">
+  <img src="docs/assets/isolation-demo.webp" width="100%" alt="Terminal output of pnpm demo:isolation. Thirteen isolation properties pass, and the last line reads 13/13 properties held.">
+</picture>
+</p>
 
-## Technology stack
+*Real results from 0.1.0 at commit `e89e40a` on PostgreSQL 16, with synthetic tenants. The recording is
+rebuilt from the saved output: the timing is edited, and the evidence under each line is left out.*
 
-| Area | Choice | Notes |
-|---|---|---|
-| Runtime | Node.js >= 22.18 | TypeScript runs directly through Node's type stripping; there is no build step |
-| Language | TypeScript 5.9 | `pnpm typecheck` (`tsc`, strict) |
-| Database | PostgreSQL 14, 15, 16, 17, 18 | All five versions pass the security gate; compose uses 16 |
-| Driver | `pg` 8.23 | Runtime dependency |
-| Token verification | `jose` 6.3 | Runtime dependency; JWT and JWKS, no transitive dependencies ([ADR 005](docs/adr/005-oidc-verifier.md)) |
-| Pooler (optional) | PgBouncer 1.22 and 1.26 | Transaction mode verified |
-| Tests | Vitest 5 | Projects `unit` and `tenant-security` |
-| Package manager | pnpm 10.28 (via Corepack) | Lockfile committed |
-| Containers | Docker Compose | Local development and CI only |
-| HTTP | `node:http` | No web framework |
-
-Decision record: [docs/adr/004-runtime-stack.md](docs/adr/004-runtime-stack.md).
-
----
-
-## Repository structure
+Run it yourself with [three commands](#quick-start). Each line then shows what was observed, for example:
 
 ```text
-.
-├── src/
-│   ├── assurance/        policy analyzer, attacks, pool, context, migration guard, report
-│   ├── audit/            append-only audit events
-│   ├── cli/              bootstrap, migrate, seed-dev, serve, demo-isolation, env-init
-│   ├── db/               sql builder, pools, tenant transaction, bootstrap, migrations runner
-│   ├── demo/             isolation evidence checks used by pnpm demo:isolation
-│   ├── extensions/       JSONB extension field definitions and validation
-│   ├── http/             TenantBoundary and the reference node:http API
-│   ├── identity/         principal, authorizer, roles, OIDC and dev token verifiers
-│   ├── jobs/             signed tenant context for background jobs
-│   ├── modules/          module contract and the contacts reference module
-│   └── tenancy/          authorized context and provisioning
-├── db/
-│   ├── bootstrap/        privileged, idempotent role and schema setup
-│   └── migrations/       ordered SQL migrations (never edit an applied one)
-├── tests/
-│   ├── unit/             pure logic (no database)
-│   ├── integration/      security gate on real PostgreSQL
-│   ├── assurance/        assurance tools against broken schemas
-│   ├── fixtures/         source files for the source audit
-│   └── support/          disposable database setup, fixtures
-├── tools/lint.ts         format and security-rule linter
-├── scripts/              API smoke test, local backup drill
-├── assurance.config.json what the assurance tools check
-├── docker/               Dockerfile, PgBouncer entrypoint
-├── docker-compose.yml    postgres, postgres-test, pgbouncer, setup, api
-├── .github/workflows/    tenant-security CI
-├── docs/                 architecture, ADRs, guides (see Documentation map)
-└── AGENTS.md             mandatory rules for anyone changing the code
+[PASS] Tenant A cannot insert rows into Tenant B
+       body tenant_id ignored (row landed in A, B rows: ["B-contact-1"]); raw SQL insert as
+       tenentis_app -> 42501 new row violates row-level security policy for table "contacts"
 ```
 
-The 206 empty placeholder files of the original scaffold (`ai-platform/`,
-`frontend/`, `workers/`, `infrastructure/`, `shared/`, and others) were deleted;
-every file in the tree now has content, except the intentionally empty
-`docker/no-extra-ca.pem`. See
-[docs/repository-inventory.md](docs/repository-inventory.md).
+## Key capabilities
 
----
+| Capability | What you get | State |
+|---|---|---|
+| **Tenant isolation** | Row-Level Security with `FORCE`, tenant-bound keys, context limited to one transaction | Implemented |
+| **Authorization** | Active membership in an active tenant, four ordered roles, a permission per operation | Implemented |
+| **OIDC authentication** | Verification of JWT access tokens from one OpenID Connect provider | Partial: tested with local issuers only |
+| **Production startup gate** | Refuses to start without OIDC and verified database TLS | Implemented |
+| **Audit trail** | Append-only events, written in the same transaction as the change | Implemented |
+| **Isolation assurance** | Policy analyzer, attack simulator, migration guard and evidence report | Implemented |
+| **Signed background jobs** | Tenant context carried across a queue and checked again when the job runs | Partial: no queue, worker or replay protection |
+| **Extension fields** | Typed custom fields per tenant with validated filters | Partial: no versioning of field definitions |
+| **Module contract** | A pattern for building product modules, with one reference module, `contacts` | Partial: modules do not register migrations |
 
-## Getting started
+## System architecture
 
-### Prerequisites
+TenentisOS runs inside your application process. It is one package with two runtime dependencies,
+`pg` and `jose`, and no web framework.
 
-- Node.js 22.18 or newer, with Corepack (`corepack enable` gives pnpm 10.28)
-- Docker with Compose v2 (for the bundled PostgreSQL, PgBouncer and API), or a
-  disposable PostgreSQL 14+ server you control
-- `curl` and `bash` for the smoke test
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#0A4A33", "primaryTextColor": "#F0F4F2", "primaryBorderColor": "#3CC890", "lineColor": "#7F8E87", "textColor": "#F0F4F2", "clusterBkg": "#0B0E0D", "clusterBorder": "#5F6D67", "titleColor": "#F0F4F2", "edgeLabelBackground": "#2B3431", "actorBkg": "#0A4A33", "actorBorder": "#3CC890", "actorTextColor": "#F0F4F2", "actorLineColor": "#5F6D67", "signalColor": "#BCC6C1", "signalTextColor": "#F0F4F2", "sequenceNumberColor": "#0B0E0D", "labelBoxBkgColor": "#2B3431", "labelBoxBorderColor": "#8F9B96", "labelTextColor": "#F0F4F2", "loopTextColor": "#F0F4F2"}}}%%
+flowchart TB
+  client["Client application"]
+  idp["OIDC provider<br/>NOT VALIDATED with a hosted one"]
 
-### Docker quickstart
+  subgraph process["Application process"]
+    direction TB
+    http["HTTP API<br/>node:http reference server"]
+    boundary["Tenant boundary<br/>fixed order of checks"]
+    verifier["Identity<br/>OIDC token verifier<br/>PARTIAL"]
+    authorizer["Authorization<br/>membership, role, permission"]
+    tx["Tenant transaction<br/>context, leak check, timeouts"]
+    module["Module code<br/>receives a TenantScope only"]
+    audit["Audit event<br/>same transaction"]
+    limits["Rate limits, metrics, tracing<br/>PLANNED"]
+  end
 
-This is the path the CI `docker-quickstart` job runs on a clean runner.
+  pool["PgBouncer, optional<br/>transaction mode"]
+  db[("PostgreSQL<br/>14 to 18<br/>FORCE RLS, composite keys,<br/>append-only audit")]
+
+  client --> http --> boundary
+  boundary --> verifier
+  verifier -. "signing keys" .-> idp
+  boundary --> authorizer
+  boundary --> tx --> module --> audit
+  limits -.- http
+  authorizer -- "tenentis_authz" --> pool
+  tx -- "tenentis_app" --> pool
+  pool --> db
+
+  linkStyle default stroke:#7F8E87,color:#F0F4F2
+  classDef done fill:#0A4A33,stroke:#3CC890,color:#F0F4F2
+  classDef partial fill:#2B3431,stroke:#3CC890,color:#F0F4F2,stroke-dasharray:6 4
+  classDef planned fill:#121715,stroke:#8F9B96,color:#BCC6C1,stroke-dasharray:2 4
+  classDef outside fill:#121715,stroke:#BCC6C1,color:#F0F4F2
+  class http,boundary,authorizer,tx,module,audit,pool,db done
+  class verifier partial
+  class limits,idp planned
+  class client outside
+  style process fill:#0B0E0D,stroke:#5F6D67,color:#F0F4F2
+```
+
+| Style | Meaning |
+|---|---|
+| Solid green | Implemented and tested |
+| Dashed green, `PARTIAL` | Works, with a stated gap |
+| Dotted grey, `PLANNED` | Not on `main` |
+| Dotted grey, `NOT VALIDATED` | Supported by design, never tested |
+
+More: [architecture overview](docs/architecture/overview.md) and [module guide](docs/architecture/modules.md).
+
+## Tenant isolation model
+
+The tenant id in the route is a request, not proof. It becomes a tenant context only after identity,
+membership and permission have been checked. Application code cannot build that context from a plain id.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#0A4A33", "primaryTextColor": "#F0F4F2", "primaryBorderColor": "#3CC890", "lineColor": "#7F8E87", "textColor": "#F0F4F2", "clusterBkg": "#0B0E0D", "clusterBorder": "#5F6D67", "titleColor": "#F0F4F2", "edgeLabelBackground": "#2B3431", "actorBkg": "#0A4A33", "actorBorder": "#3CC890", "actorTextColor": "#F0F4F2", "actorLineColor": "#5F6D67", "signalColor": "#BCC6C1", "signalTextColor": "#F0F4F2", "sequenceNumberColor": "#0B0E0D", "labelBoxBkgColor": "#2B3431", "labelBoxBorderColor": "#8F9B96", "labelTextColor": "#F0F4F2", "loopTextColor": "#F0F4F2"}}}%%
+flowchart TB
+  req["Request for<br/>tenant B"] --> q1{"Valid<br/>token?"}
+  q1 -- no --> r401["401"]
+  q1 -- yes --> q2{"Active member<br/>of active tenant B?"}
+  q2 -- no --> r403["403<br/>same answer for<br/>unknown tenants"]
+  q2 -- yes --> q3{"Role allows<br/>the operation?"}
+  q3 -- no --> r403
+  q3 -- yes --> tx["Transaction<br/>bound to B"]
+  tx --> rls{"Row belongs<br/>to B?"}
+  rls -- yes --> ok["Row is visible"]
+  rls -- "no, on read" --> none["No row, 404 by id"]
+  rls -- "no, on write" --> err["Write rejected"]
+
+  linkStyle default stroke:#7F8E87,color:#F0F4F2
+  classDef pass fill:#0A4A33,stroke:#3CC890,color:#F0F4F2
+  classDef stop fill:#121715,stroke:#F0F4F2,color:#F0F4F2
+  classDef step fill:#2B3431,stroke:#8F9B96,color:#F0F4F2
+  class tx,ok pass
+  class r401,r403,none,err stop
+  class req,q1,q2,q3,rls step
+```
+
+*Everything in this diagram is implemented and covered by tests.*
+
+Every module table gets the same policy from one function, `apply_tenant_isolation`:
+
+```sql
+CREATE POLICY tenant_isolation ON <table> FOR ALL TO tenentis_app
+  USING      (tenant_id = tenentis.current_tenant_id())
+  WITH CHECK (tenant_id = tenentis.current_tenant_id());
+```
+
+### Pooled connections
+
+<p><img src="docs/assets/pooled-connection.svg" width="100%" alt="One pooled connection serves three transactions, for tenants A, B and A. The tenant context exists only between BEGIN and COMMIT. Between transactions it is empty, so a query there matches no rows."></p>
+
+Before each transaction sets its context, it checks the connection for leftovers. If it finds any, it clears
+them on the server, discards the connection and fails the request. This also works behind PgBouncer, where
+closing the client does not close the server connection.
+
+## Authentication and authorization
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#0A4A33", "primaryTextColor": "#F0F4F2", "primaryBorderColor": "#3CC890", "lineColor": "#7F8E87", "textColor": "#F0F4F2", "clusterBkg": "#0B0E0D", "clusterBorder": "#5F6D67", "titleColor": "#F0F4F2", "edgeLabelBackground": "#2B3431", "actorBkg": "#0A4A33", "actorBorder": "#3CC890", "actorTextColor": "#F0F4F2", "actorLineColor": "#5F6D67", "signalColor": "#BCC6C1", "signalTextColor": "#F0F4F2", "sequenceNumberColor": "#0B0E0D", "labelBoxBkgColor": "#2B3431", "labelBoxBorderColor": "#8F9B96", "labelTextColor": "#F0F4F2", "loopTextColor": "#F0F4F2"}}}%%
+sequenceDiagram
+  autonumber
+  participant C as Client application
+  participant P as OIDC provider
+  participant T as TenentisOS API
+  participant D as PostgreSQL
+
+  rect rgb(11, 14, 13)
+  C->>P: Login (authorization code + PKCE)
+  P-->>C: JWT access token
+  C->>T: Request with Bearer token
+  T->>P: Fetch signing keys (cached 10 minutes)
+  P-->>T: Public keys
+  T->>T: Check signature, algorithm, issuer, audience, expiry
+  T->>D: Look up subject, tenant and membership (tenentis_authz)
+  D-->>T: Role, or no access
+  T->>T: Check the permission for this operation
+  opt Request has a body
+    T->>T: Read the JSON body, at most 64 KiB
+    T->>T: Repeat steps 6 to 9
+  end
+  T->>D: Run the operation in a tenant transaction (tenentis_app)
+  T-->>C: Response
+  end
+```
+
+| Part of the flow | State |
+|---|---|
+| Token verification, membership and permission checks | Implemented, tested with local issuers |
+| Login, sessions, token refresh and logout | Not provided. They belong to your client application |
+| Auth0, Entra ID, Keycloak, Okta or another hosted provider | **Not validated** |
+
+**Roles are ordered:** `viewer`, `member`, `admin`, `owner`. Each operation declares the lowest role that may
+use it. Roles, scopes and tenant claims inside the token are ignored.
+
+**Revocation applies to the next request.** Membership, tenant and subject status are read from the
+database every time, and again after a body has arrived, so a slow upload cannot outlive a revoked membership.
+A transaction that is already running is not interrupted, and the token itself stays valid until it expires.
+
+Setup and token rules: [authentication guide](docs/authentication.md).
+
+## PostgreSQL and database security
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#0A4A33", "primaryTextColor": "#F0F4F2", "primaryBorderColor": "#3CC890", "lineColor": "#7F8E87", "textColor": "#F0F4F2", "clusterBkg": "#0B0E0D", "clusterBorder": "#5F6D67", "titleColor": "#F0F4F2", "edgeLabelBackground": "#2B3431", "actorBkg": "#0A4A33", "actorBorder": "#3CC890", "actorTextColor": "#F0F4F2", "actorLineColor": "#5F6D67", "signalColor": "#BCC6C1", "signalTextColor": "#F0F4F2", "sequenceNumberColor": "#0B0E0D", "labelBoxBkgColor": "#2B3431", "labelBoxBorderColor": "#8F9B96", "labelTextColor": "#F0F4F2", "loopTextColor": "#F0F4F2"}}}%%
+flowchart LR
+  subgraph runtime["Application process"]
+    app["Tenant work<br/>up to 10 connections"]
+    authz["Membership check<br/>up to 5 connections"]
+  end
+  subgraph ops["Operator commands"]
+    admin["Provisioning"]
+    mig["pnpm db:migrate"]
+    boot["pnpm db:bootstrap"]
+  end
+  pgb["PgBouncer, optional<br/>transaction mode"]
+  subgraph pg["PostgreSQL, schema tenentis"]
+    mod[("Module tables<br/>one tenant per transaction")]
+    core[("Tenants, subjects,<br/>memberships")]
+    log[("Audit events<br/>append-only")]
+    ddl["Schema and policies"]
+  end
+
+  app -- "tenentis_app" --> pgb
+  authz -- "tenentis_authz" --> pgb
+  pgb --> mod
+  pgb --> log
+  pgb -- "read only" --> core
+  admin -- "tenentis_admin" --> core
+  admin -- "append" --> log
+  mig -- "tenentis_migrator" --> ddl
+  boot -- "superuser" --> ddl
+
+  linkStyle default stroke:#7F8E87,color:#F0F4F2
+  classDef node fill:#0A4A33,stroke:#3CC890,color:#F0F4F2
+  classDef op fill:#2B3431,stroke:#BCC6C1,color:#F0F4F2
+  class app,authz,pgb,mod,core,log,ddl node
+  class admin,mig,boot op
+  style runtime fill:#0B0E0D,stroke:#5F6D67,color:#F0F4F2
+  style ops fill:#0B0E0D,stroke:#5F6D67,color:#F0F4F2
+  style pg fill:#0B0E0D,stroke:#5F6D67,color:#F0F4F2
+```
+
+*Everything in this diagram is implemented. PgBouncer is tested in transaction mode with versions 1.22 and 1.26.*
+
+| Role | Can | Cannot |
+|---|---|---|
+| `tenentis_app` | Work on module tables through RLS, append audit events | Bypass RLS, change the schema, change tenants or memberships |
+| `tenentis_authz` | Read tenants, subjects and memberships | Write anything, read module data |
+| `tenentis_admin` | Create and update tenants, subjects and memberships | Read or write module data |
+| `tenentis_migrator` | Own and change the schema | Read tenant rows, change audit events |
+
+None of the four is a superuser or has `BYPASSRLS`. The superuser is used once, for bootstrap, and never by the application.
+
+**Migrations** run in order under a lock, each in its own transaction and recorded with a checksum. The runner stops if an
+applied file was changed or is missing. Migrations only go forward.
+
+More: [data model](docs/architecture/multi-tenancy.md), [privilege model](docs/architecture/security.md) and
+[PgBouncer requirements](docs/pgbouncer.md).
+
+## Security controls
+
+| Area | Control on `main` | State |
+|---|---|---|
+| SQL | A tagged template turns every value into a bind parameter. A guard rejects session changes and DDL in tenant work | Implemented. The guard is a text check, not a sandbox |
+| Requests | JSON only, at most 64 KiB. The caller is authorized before the body is read | Implemented |
+| Errors | One `403` answer for foreign, unknown and malformed tenant ids. No internal details | Implemented |
+| Connections | Limited pools, 5 s wait for a connection, 30 s statement timeout | Implemented, but tenants share the pools |
+| Database outage | `503` when no tenant work began. No automatic retries. A result means PostgreSQL committed | Implemented |
+| Audit | Triggers reject update, delete and truncate | Implemented. No retention or export |
+| Request log | One JSON line per request, without tokens, headers or bodies | Implemented. No metrics or alerts |
+| Startup | OIDC, https issuer and `sslmode=verify-full` required in production | Implemented |
+| Rate limiting | None on `main`. Limit requests at your proxy | **Planned** |
+| Encryption at rest | Cannot be checked by the application. The operator must prove it | **Not validated** |
+| File uploads | No file upload or storage exists | Not present |
+
+The [threat model](docs/architecture/threat-model.md) lists each threat, its control, the test that would notice
+its removal, and the risks that remain open.
+
+## Installation
+
+You need Node.js 22.18 or newer with Corepack, Docker with Compose v2, and `bash` with `curl` for the smoke test.
+
+> [!NOTE]
+> The repository is public for evaluation, and the software is proprietary. Any use beyond viewing needs a written
+> agreement with the copyright holder. Read the [license](#license) first.
 
 ```bash
 git clone https://github.com/kauand3v/tenentis-os && cd tenentis-os
 corepack enable
 pnpm install --frozen-lockfile
-pnpm env:init                      # writes .env (mode 600) with random local-only credentials
-set -a; . ./.env; set +a
+```
 
-# Dev and test PostgreSQL, PgBouncer, one-shot setup (bootstrap, migrate, seed), API through PgBouncer
+TypeScript runs directly on Node.js, so there is no build step.
+
+## Quick start
+
+See the isolation checks run against a disposable database:
+
+```bash
+pnpm env:init && set -a && . ./.env && set +a    # random credentials, for this machine only
+docker compose up -d --wait                      # PostgreSQL for development and for tests
+pnpm demo:isolation                              # 13 properties, with evidence for each
+```
+
+The demo creates two synthetic tenants, attacks the boundary over HTTP and with raw SQL, prints the
+evidence and drops the database. It exits with an error if any property fails.
+
+To try the API with your own requests, continue with [Docker deployment](#docker-deployment). Other paths are in the
+[quickstart guide](docs/quickstart.md).
+
+## Configuration
+
+All settings are environment variables. `pnpm env:init` writes a local `.env` that Git ignores.
+
+**`NODE_ENV` decides how strict the server is. Unset means production.** For local work, `.env` sets
+`NODE_ENV=development`. Never set that on a deployed server, because it turns the production checks off.
+
+| Variable | Purpose |
+|---|---|
+| `NODE_ENV` | `production` (also when unset), `development` or `test` |
+| `TENENTIS_AUTH` | `oidc`, or `static` for development tokens. Production accepts only `oidc` |
+| `TENENTIS_OIDC_ISSUER` | Exact issuer URL of your provider |
+| `TENENTIS_OIDC_AUDIENCE` | The `aud` value that identifies this API |
+| `TENENTIS_APP_DATABASE_URL` | Connection for tenant work, as `tenentis_app` |
+| `TENENTIS_AUTHZ_DATABASE_URL` | Connection for membership checks, as `tenentis_authz` |
+| `HOST`, `PORT` | Listen address. The default is `127.0.0.1:3000` |
+
+Without a safe configuration, the server explains what is missing and does not open a port:
+
+```text
+tenentis server refused to start: insecure or incomplete configuration:
+  - TENENTIS_AUTH must be "oidc" in production
+  - TENENTIS_OIDC_ISSUER is required in production
+  - TENENTIS_OIDC_AUDIENCE is required in production
+  - TENENTIS_APP_DATABASE_URL is required in production
+  - TENENTIS_AUTHZ_DATABASE_URL is required in production
+```
+
+In production, both database URLs also need `sslmode=verify-full`. Never give the API process the migrator,
+admin or superuser URL. Every variable is described in the [configuration reference](docs/configuration.md).
+
+## Docker deployment
+
+> [!WARNING]
+> The Compose file is for development and CI. It uses development tokens and binds its ports to
+> `127.0.0.1`. The repository has no production deployment, and none has been tested.
+
+After the [quick start](#quick-start), in the same shell, start the API behind PgBouncer:
+
+```bash
 export TENENTIS_API_DB_HOST=pgbouncer TENENTIS_API_DB_PORT=6432
 docker compose --profile app --profile pgbouncer up -d --build --wait
-
-./scripts/smoke-api.sh             # 10 HTTP checks, including cross-tenant attempts
-pnpm test                          # typecheck, lint, unit tests, security gate
-pnpm demo:isolation                # PASS/FAIL evidence per isolation property
+./scripts/smoke-api.sh
 ```
 
-Leave out `--profile pgbouncer` and the two `TENENTIS_API_DB_*` variables to run
-the API directly against PostgreSQL. Services and ports (all bound to
-`127.0.0.1`):
+If the image build stops with `SELF_SIGNED_CERT_IN_CHAIN`, your network inspects TLS. See
+[troubleshooting](docs/troubleshooting.md).
 
-| Service | Profile | Port | Purpose |
-|---|---|---|---|
-| `postgres` | default | 54329 | development database (named volume) |
-| `postgres-test` | default | 54330 | throwaway server for the security gate and demo (tmpfs) |
-| `pgbouncer` | `pgbouncer` | 64329 | transaction pooling in front of `postgres` |
-| `pgbouncer-test` | `pgbouncer` | 64330 | transaction pooling in front of `postgres-test` |
-| `setup` | `app` | none | runs bootstrap, migrate and seed once; the only container with the superuser URL |
-| `api` | `app` | 3000 | reference API (development tokens unless `TENENTIS_AUTH=oidc`) |
+The smoke test makes 11 checks. They include attempts to cross tenants, and a check that the image refuses to start without
+configuration.
 
-Behind a TLS-intercepting proxy, the image build may need an extra CA bundle:
-copy it to `docker/extra-ca.local.pem` (git-ignored) and set
-`TENENTIS_EXTRA_CA_FILE=./docker/extra-ca.local.pem`. It is passed as a build
-secret and is not stored in the image.
-
-Stop everything with `docker compose --profile app --profile pgbouncer down`
-(add `-v` to delete the development volume).
-
-### Local development without the API container
-
-```bash
-pnpm env:init && set -a; . ./.env; set +a
-docker compose up -d --wait        # postgres + postgres-test
-pnpm db:bootstrap                  # privileged, once per database (idempotent)
-pnpm db:migrate                    # as tenentis_migrator
-pnpm dev:seed                      # tenants acme and globex, subjects alice and bob (idempotent)
-pnpm dev:serve                     # http://127.0.0.1:3000
-```
-
-The security gate and the demo use `postgres-test`, so running them never
-resets the development database's role passwords. More:
-[docs/guides/development/setup.md](docs/guides/development/setup.md).
-
-### Configuration and environment variables
-
-Each process reads only the variables it needs. `pnpm env:init` generates all
-of them for local use. Full reference:
-[docs/configuration.md](docs/configuration.md).
-
-| Variable | Used by | Purpose |
+| Service | Local port | Purpose |
 |---|---|---|
-| `TENENTIS_PG_SUPERUSER_PASSWORD` | compose | superuser password of the local servers |
-| `TENENTIS_PG_PORT`, `TENENTIS_PG_TEST_PORT`, `TENENTIS_PGBOUNCER_PORT`, `TENENTIS_API_PORT` | compose | host ports (54329, 54330, 64329, 3000) |
-| `TENENTIS_BOOTSTRAP_DATABASE_URL` | `db:bootstrap` | privileged URL, bootstrap only |
-| `TENENTIS_MIGRATOR_PASSWORD`, `TENENTIS_APP_PASSWORD`, `TENENTIS_AUTHZ_PASSWORD`, `TENENTIS_ADMIN_PASSWORD` | `db:bootstrap` | role passwords (16+ characters) |
-| `TENENTIS_MIGRATOR_DATABASE_URL` | `db:migrate` | migrator connection |
-| `TENENTIS_APP_DATABASE_URL`, `TENENTIS_AUTHZ_DATABASE_URL` | `dev:serve`, `demo:isolation` | runtime connections |
-| `TENENTIS_ADMIN_DATABASE_URL` | `dev:seed`, `demo:isolation` | provisioning connection |
-| `NODE_ENV` | all commands | `production` (also when unset), `development` or `test`; [what production requires](docs/configuration.md#runtime-mode-and-production-requirements) |
-| `TENENTIS_AUTH` | `dev:serve` | `static` (default outside production) or `oidc` |
-| `TENENTIS_DEV_TOKENS` | `dev:serve` | `token:issuer:subject` list for the dev verifier |
-| `TENENTIS_OIDC_ISSUER`, `TENENTIS_OIDC_AUDIENCE` | `dev:serve` | required with `TENENTIS_AUTH=oidc`; optional settings in [docs/authentication.md](docs/authentication.md) |
-| `PORT`, `HOST` | `dev:serve` | listen address (default `127.0.0.1:3000`) |
-| `TENENTIS_TEST_DATABASE_ADMIN_URL` | `pnpm test:tenant` | privileged URL on a disposable server |
-| `TENENTIS_TEST_POOLER_URL` | `pnpm test:tenant` | optional: run runtime roles through a pooler |
-| `TENENTIS_TEST_ALLOW_REMOTE_DB` | `pnpm test:tenant` | `1` allows a non-local test server |
-| `TENENTIS_DEMO_DATABASE_ADMIN_URL` | `pnpm demo:isolation` | privileged URL for the disposable demo database |
-| `TENENTIS_API_DB_HOST`, `TENENTIS_API_DB_PORT` | compose `api` | route the API through `pgbouncer:6432` |
-| `TENENTIS_EXTRA_CA_FILE` | compose build | optional CA bundle for the image build |
+| `api` | 3000 | Reference API |
+| `postgres` | 54329 | Development database |
+| `postgres-test` | 54330 | Disposable server for tests and the demo |
+| `pgbouncer` | 64329 | Pooler in front of `postgres` |
+| `pgbouncer-test` | 64330 | Pooler in front of `postgres-test` |
 
-Never give an application process the superuser, migrator or admin URL.
+A short-lived `setup` container creates the roles, runs the migrations and adds two sample tenants. Stop
+everything with `docker compose --profile app --profile pgbouncer down`.
 
----
+Endpoints: [API reference](docs/api.md). What a real deployment still needs: [deployment guidance](docs/deployment.md).
 
-## HTTP API
+## Development environment
 
-The reference API exists to exercise the boundary end to end. All responses are
-JSON with `cache-control: no-store`. Request bodies must be
-`application/json`, at most 64 KiB. Full reference with examples:
-[docs/api.md](docs/api.md).
-
-| Method | Path | Permission (minimum role) | Success |
-|---|---|---|---|
-| GET | `/healthz` | none | 200 |
-| GET | `/v1/tenants/:tenantId/contacts[?field=&value=&limit=]` | `contacts.read` (viewer) | 200 |
-| POST | `/v1/tenants/:tenantId/contacts` | `contacts.write` (member) | 201 |
-| GET | `/v1/tenants/:tenantId/contacts/:id` | `contacts.read` (viewer) | 200 |
-| PATCH | `/v1/tenants/:tenantId/contacts/:id` | `contacts.write` (member) | 200 |
-| DELETE | `/v1/tenants/:tenantId/contacts/:id` | `contacts.delete` (admin) | 204 |
-| POST | `/v1/tenants/:tenantId/contacts/:id/notes` | `contacts.write` (member) | 201 |
-| GET | `/v1/tenants/:tenantId/fields/:entityType` | `core.fields.read` (viewer) | 200 |
-| POST | `/v1/tenants/:tenantId/fields/:entityType` | `core.fields.manage` (admin) | 201 |
-| GET | `/v1/tenants/:tenantId/audit-events` | `core.audit.read` (admin) | 200 |
-
-Errors have the shape `{"error": "<code>", "message": "..."}`:
-`400 bad_request`, `401 unauthenticated`,
-`403 forbidden` (uniform, also for a malformed tenant id), `404 not_found`, `405 method_not_allowed`,
-`413 payload_too_large`, `415 unsupported_media_type`,
-`422 validation_failed` (with `issues`), `500 internal_error` (no details).
+To run the API on your machine instead of in a container:
 
 ```bash
-# After the Docker quickstart (.env loaded). dev:seed prints the tenant ids.
-TOKEN_ALICE=$(echo "$TENENTIS_DEV_TOKENS" | cut -d, -f1 | cut -d: -f1)
-ACME=<acme id>; GLOBEX=<globex id>
-
-curl -s -X POST -H "authorization: Bearer $TOKEN_ALICE" -H 'content-type: application/json' \
-  -d '{"displayName":"Ada Lovelace","email":"ada@example.test"}' \
-  http://127.0.0.1:3000/v1/tenants/$ACME/contacts            # 201
-
-curl -s -H "authorization: Bearer $TOKEN_ALICE" \
-  http://127.0.0.1:3000/v1/tenants/$GLOBEX/contacts          # 403: alice has no globex membership
-
-curl -s -H "authorization: Bearer $TOKEN_ALICE" -H "x-tenant-id: $GLOBEX" \
-  http://127.0.0.1:3000/v1/tenants/$ACME/contacts            # 200, acme data only: the header is ignored
+pnpm db:bootstrap    # create roles and schema, safe to repeat
+pnpm db:migrate      # apply migrations
+pnpm dev:seed        # sample tenants acme and globex, prints their ids
+pnpm dev:serve       # http://127.0.0.1:3000
 ```
 
-To use the boundary from another framework, call
-`boundary.authorize(...)` then `boundary.execute(ctx, handler)`; see
-[AGENTS.md](AGENTS.md) for the patterns.
+If the `api` container is running, stop it first or set another `PORT`.
 
----
+```text
+src/
+  http/         request boundary and reference API
+  identity/     token verifiers, membership, roles
+  tenancy/      authorized context, provisioning
+  db/           SQL builder, pools, tenant transaction, migrations
+  assurance/    policy analyzer, attacks, migration guard, report
+  audit/  jobs/  extensions/  modules/  config/  cli/  demo/
+db/             role bootstrap and SQL migrations
+tests/          unit, integration and assurance suites
+docs/           guides, architecture and decision records
+```
 
-## Database setup and migrations
+Read [`AGENTS.md`](AGENTS.md) before changing code. It holds the security rules that tests and the linter
+enforce. More: [development setup](docs/guides/development/setup.md) and [troubleshooting](docs/troubleshooting.md).
+
+## Testing and validation
 
 ```bash
-pnpm db:bootstrap   # superuser; creates or re-asserts roles, grants, schema, role timeouts
-pnpm db:migrate     # tenentis_migrator; applies pending db/migrations/*.sql
+pnpm test              # types, lint and all three suites
+pnpm assurance gate    # attack two synthetic tenants and report what held
 ```
 
-- Bootstrap is idempotent and re-asserts role attributes on every run. Role
-  passwords are reset to the values in the environment.
-- Each migration runs in its own transaction and is recorded with a SHA-256
-  checksum. A failing migration leaves no table and no history row.
-- Before applying anything the runner validates history and refuses to continue
-  when an applied migration was **modified**, is **missing** from disk, or when a
-  pending file is **numbered below** the latest applied one.
-- A PostgreSQL advisory lock serializes concurrent runners: five concurrent
-  runners apply each migration exactly once (tested).
-- Migrations are forward-only. There is no automatic down-migration; to undo a
-  change, write a new migration. Never edit an applied migration.
-
-Adding a tenant-scoped table: follow rule 7 in [AGENTS.md](AGENTS.md)
-(`tenant_id` default, composite keys, `apply_tenant_isolation`). The security
-gate fails if a table with `tenant_id` lacks FORCE RLS and an app policy.
-
----
-
-## Testing and CI
-
-```bash
-pnpm typecheck      # tsc, strict
-pnpm lint           # formatting and tenant-security rules (0 findings required)
-pnpm test:unit      # pure logic, no database
-pnpm test:tenant    # security gate: real PostgreSQL, fresh database per run
-pnpm test:assurance # assurance tools against schemas broken on purpose
-pnpm test           # all five, in that order
-pnpm assurance gate # isolation gate with an evidence report
-```
-
-| Suite | Tests | What it proves |
+| Suite | Tests | What it covers |
 |---|---|---|
-| `unit` (10 files) | 194 | SQL builder and guard, boundary order, timeouts and leak handling, field validation, contracts, OIDC token verification, production configuration rules |
-| `tenant-security` (14 files) | 128 | cross-tenant read/write/delete/insert blocked, header spoofing ignored, missing and malformed context fail closed, pooled-connection leaks, role privileges, migration history and concurrency, HTTP boundary, OIDC identities, demo evidence, request log, lost connections, database outage, stall and recovery, production startup over real TLS |
-| `assurance` (4 files) | 51 | the assurance tools report schemas, roles and migrations that were broken on purpose, and stay quiet on correct ones |
+| `pnpm test:unit` | 194 | Token rules, SQL guard, startup rules, order of checks |
+| `pnpm test:tenant` | 128 | Cross-tenant attacks, roles, pooling, outages and TLS startup, on real PostgreSQL |
+| `pnpm test:assurance` | 51 | Schemas broken on purpose, to prove that the tools notice |
 
-`pnpm assurance gate` analyzes policies, attacks two synthetic tenants, checks
-connection reuse, background jobs, migrations and source code, and writes a
-report of exactly what was tested. It fails the pipeline when a check is
-violated or incomplete. See [docs/assurance.md](docs/assurance.md) and the
-[test matrix](docs/isolation-test-matrix.md).
+The [`tenant-security`](.github/workflows/tenant-security.yml) workflow runs on every push and pull request:
 
-`pnpm test:tenant` needs `TENENTIS_TEST_DATABASE_ADMIN_URL` pointing at a
-**disposable** server; it creates and drops its own database and refuses
-non-local hosts unless `TENENTIS_TEST_ALLOW_REMOTE_DB=1`. Set
-`TENENTIS_TEST_POOLER_URL=postgres://127.0.0.1:64330` to run the runtime roles
-through PgBouncer (files then run sequentially). Details:
-[docs/testing.md](docs/testing.md).
-
-The `tenant-security` workflow runs on every push and pull request:
-
-| Job | Runs |
+| Job | Environment |
 |---|---|
-| `gate` | PostgreSQL 16 service: install, typecheck, lint, unit, security gate, `demo:isolation`, assurance tests, assurance gate with report |
-| `postgres-versions` | security gate and assurance tests on PostgreSQL 14, 15, 17 and 18 |
-| `pgbouncer` | security gate and assurance gate with runtime roles through PgBouncer 1.26 in transaction mode |
-| `docker-quickstart` | the Docker quickstart above on a clean runner, the smoke test, the gate and the demo |
+| `gate` | PostgreSQL 16: all suites, the demo and the assurance gate |
+| `postgres-versions` | PostgreSQL 14, 15, 17 and 18: security and assurance suites |
+| `pgbouncer` | Runtime roles through PgBouncer 1.26 in transaction mode |
+| `docker-quickstart` | Containers, smoke test, security suite and demo on a clean machine |
 
-`pnpm lint` checks CRLF, final newlines, trailing whitespace and tabs, and
-flags tenant ids read from headers, session-level `SET` of tenant context, SQL
-built by interpolation or concatenation, `BYPASSRLS`, `GRANT ... TO PUBLIC`,
-`SECURITY DEFINER`, disabled RLS, tables without RLS, and focused tests. A line
-can be accepted with an inline `lint-allow: <reason>`. It is not a full
-formatter like Prettier.
+The [last run on `main`](https://github.com/kauand3v/tenentis-os/actions/runs/52640390044), for commit `e89e40a`, passed. The
+tests show that the listed scenarios held. They do not prove that no other path exists.
 
----
+Details: [test matrix](docs/isolation-test-matrix.md) and [assurance tools](docs/assurance.md).
 
-## PgBouncer configuration
+## Security limitations
 
-Settings used by `docker/pgbouncer/entrypoint.sh` and verified with the gate:
+**What the design cannot contain**
 
-```ini
-pool_mode = transaction
-auth_type = scram-sha-256
-auth_user = postgres
-auth_query = SELECT usename, passwd FROM pg_shadow WHERE usename = $1
-server_reset_query =
-ignore_startup_parameters =
-default_pool_size = 10
-```
+- An attacker who runs code or free SQL inside the API process can choose any tenant whose id they know. RLS
+  limits what they can do there, but not which tenant they pick.
+- Superusers, the migrator and admin credentials, and the identity provider are trusted.
+- Timing and query statistics between tenants have not been examined.
 
-Requirements for any pooler in front of Tenentis:
+**What is missing on `main`**
 
-- Transaction or session mode. Statement mode is not supported (tenant work is
-  multi-statement transactions).
-- No startup parameters needed: the pools send none.
-- The pooler must authenticate the `tenentis_*` roles; `auth_query` avoids
-  copying their passwords into a userlist.
-- Run `db:bootstrap` with a direct connection (it creates roles and changes
-  role settings). `db:migrate` also works through PgBouncer in transaction mode:
-  it takes a transaction-scoped advisory lock, and four concurrent runners
-  through PgBouncer applied each migration exactly once. A direct connection is
-  still the simpler choice for operator tools.
+- Rate limits and quotas. One busy tenant can slow down the others.
+- Metrics, tracing and alerts.
+- A deployment reference, high availability and tested point-in-time recovery.
+- Replay protection for background jobs. Handlers must be safe to run twice.
+- An incident runbook.
 
-What was verified, with versions, ports and commands:
-[docs/pgbouncer.md](docs/pgbouncer.md).
+**What has not been validated**
 
----
+- Sign-in with any hosted identity provider.
+- Encryption at rest, a managed database, or operation under real load.
+- The whole system, by an independent security reviewer.
 
-## Troubleshooting
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `required variable ... is missing a value` from compose | no `.env` | `pnpm env:init`, then `set -a; . ./.env; set +a` |
-| `TENENTIS_TEST_DATABASE_ADMIN_URL is required` | gate run without a server | start `postgres-test` and load `.env` |
-| `pool "app" must connect as tenentis_app` | wrong URL in a role variable | each `TENENTIS_*_DATABASE_URL` must use its own role |
-| `password authentication failed for user "tenentis_app"` | role passwords reset by another bootstrap | re-run `pnpm db:bootstrap` with your `.env` |
-| `migration ... was modified after being applied` | an applied file changed | restore it and add a new migration |
-| `unsupported startup parameter` from PgBouncer | an older client passing startup options | use this version of `src/db/pools.ts` |
-| image build fails with `self-signed certificate in certificate chain` | TLS-intercepting proxy | see the CA note in [Docker quickstart](#docker-quickstart) |
-| `refusing to create a disposable database on non-local host` | demo or gate pointed at a remote server | intentional; use a local throwaway server |
-
-More: [docs/troubleshooting.md](docs/troubleshooting.md).
-
----
-
-## Deployment guidance
-
-There is **no production deployment configuration** in this repository, and
-none has been tested. The compose file is for local development and CI. If you
-evaluate a deployment, the minimum before handling real data is:
-
-1. `TENENTIS_AUTH=oidc` configured for your identity provider and tested with
-   it ([docs/authentication.md](docs/authentication.md)).
-2. Separate credentials per role from a secret manager; the app process gets
-   only the app and authz URLs.
-3. TLS to PostgreSQL (`sslmode=verify-full`, enforced at startup), encryption at
-   rest with [recorded evidence](docs/deployment.md#encryption-what-the-server-checks-and-what-you-must-prove), backups and tested restore, monitoring and alerting.
-4. `pnpm test:tenant` run against the target PostgreSQL version and pooler.
-
-Checklist and open questions: [docs/deployment.md](docs/deployment.md).
-
----
-
-## Maturity
-
-| Area | State | Evidence |
-|---|---|---|
-| Roles, bootstrap, RLS policies, composite FKs | Verified | security gate on PostgreSQL 14 to 18 |
-| Transaction-local context, leak detection, timeouts | Verified | gate direct and through PgBouncer 1.22 and 1.26 |
-| Membership authorization and permissions | Verified | `authorization`, `http-boundary` tests |
-| Audit log | Verified | append-only triggers tested |
-| Migration runner and history validation | Verified | `migrations` tests, concurrent runners |
-| Reference HTTP API | Verified for development | `http-boundary` tests, smoke test |
-| Docker quickstart | Verified | clean clone locally and CI job |
-| Extension fields | Partial | validation and filters exist; no schema versioning or migration of existing values |
-| Module system | Partial | contract and one reference module; no runtime registration of migrations |
-| OIDC access token verification | Partial | `oidc` tests against a local issuer; not tested with a hosted provider |
-| Production startup gate | Verified | `startup-gate` and `production-startup` tests |
-| Login pages, sessions, automatic user creation | Not implemented | the client application runs the login |
-| Isolation assurance tools and CI gate | Verified in CI | `test:assurance`, `pnpm assurance gate` |
-| Signed background jobs | Verified | `tenant-job` tests, gate; no replay protection |
-| Observability | Partial | one JSON log line per request; no metrics or tracing |
-| Backup and restore | Partial | logical restore rehearsed locally ([docs/backup-and-recovery.md](docs/backup-and-recovery.md)) |
-| Rate limiting, deployment | Not implemented | |
-| Workers, brokers, AI features, frontends | Not implemented | out of scope until a consumer needs them |
-| License | Proprietary, All Rights Reserved | `LICENSE`; pilot terms need legal review |
-
-**Known limitations:** a compromised app process can select any tenant (see the
-threat model); the statement guard is a text check, not a sandbox; the dev
-token verifier is not suitable for any real users; there is no pagination
-cursor (only `limit`); the benchmark compares versions on one machine and says
-nothing about capacity.
-
----
-
-## Security
-
-- Read [AGENTS.md](AGENTS.md) before changing code: its rules (tenant identity
-  never from the client, transaction-local context, parameterized SQL, fail
-  closed, role boundaries) are enforced by tests and the linter.
-- Never commit `.env`; `.env.example` contains placeholders only.
-- Never use real customer data or production credentials in development or
-  tests.
-- Report a vulnerability privately to the maintainer through GitHub rather than
-  in a public issue.
-
----
+Before real customer data, read [production readiness](docs/production-readiness.md).
 
 ## Roadmap
 
-Ordered by what blocks real use, not by size:
+No dates are promised. The states below describe the repository on 30 December 2026.
 
-Production-readiness milestones:
-
-1. OIDC token verification: implemented; still to be validated with the chosen provider.
-2. Metrics and rate limits at the boundary (request logging is implemented).
-3. A deployment reference, validated end to end, before it is documented as supported.
-
-Then:
-
-4. Extension field schema versioning.
-5. A customer agreement for the first B2B pilot, reviewed by counsel (see
-   [docs/licensing.md](docs/licensing.md)); revisit licensing after 2 to 3 paid pilots.
-
-Priorities in detail: [docs/assurance-roadmap.md](docs/assurance-roadmap.md).
-
-Workers, brokers, AI features and frontends stay out of scope until a consumer
-needs them and they can be built with the same isolation tests.
-
----
-
-## Documentation map
-
-| Document | Contents |
+| Item | State |
 |---|---|
-| [AGENTS.md](AGENTS.md) | mandatory security rules, secure patterns and anti-patterns |
-| [docs/quickstart.md](docs/quickstart.md) | isolation demo and quickstart paths |
-| [docs/architecture/overview.md](docs/architecture/overview.md) | components and request lifecycle |
-| [docs/architecture/security.md](docs/architecture/security.md) | privilege model and threat model |
-| [docs/architecture/threat-model.md](docs/architecture/threat-model.md) | threats, controls, the check behind each, open risks |
-| [docs/assurance.md](docs/assurance.md) | assurance commands, report, configuration, limits |
-| [docs/isolation-test-matrix.md](docs/isolation-test-matrix.md) | what is tested, where, and what is not |
-| [docs/assurance-roadmap.md](docs/assurance-roadmap.md) | implementation priorities |
-| [docs/production-readiness.md](docs/production-readiness.md) | what is complete, partial and missing for production |
-| [docs/backup-and-recovery.md](docs/backup-and-recovery.md) | backup, restore drill, recovery order |
-| [docs/architecture/multi-tenancy.md](docs/architecture/multi-tenancy.md) | schema and table pattern |
-| [docs/architecture/modules.md](docs/architecture/modules.md) | writing a module |
-| [docs/api.md](docs/api.md) | HTTP API reference |
-| [docs/authentication.md](docs/authentication.md) | OIDC setup, user provisioning, token checks and limits |
-| [docs/configuration.md](docs/configuration.md) | every environment variable |
-| [docs/testing.md](docs/testing.md) | test suites, pooled mode, version matrix |
-| [docs/pgbouncer.md](docs/pgbouncer.md) | pooler requirements and verification |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | common failures |
-| [docs/deployment.md](docs/deployment.md) | what a deployment still needs |
-| [docs/licensing.md](docs/licensing.md) | proprietary license decision, pilot agreement requirements, when to revisit |
-| [docs/adr/](docs/adr/) | decision records |
-| [docs/repository-inventory.md](docs/repository-inventory.md) | history of the scaffold and its cleanup |
-| [docs/commercial/](docs/commercial/) | market research and first-offer hypotheses (not product documentation) |
+| Isolation core, OIDC verifier, startup gate, assurance tools | On `main`, version 0.1.0 |
+| Rate and connection limits, metrics, health checks, durable jobs, tenant lifecycle, idempotency keys | In development for 0.2.0, **not released** |
+| Independent review of the 0.2.0 work | **Required before release, not done** |
+| Test with a hosted identity provider | Planned |
+| Rate limits shared by several servers, tenant data export | Not implemented, not scheduled |
+| Tested production deployment | Planned. The 0.2.0 branch has an experimental reference |
 
----
+### About the 0.2.0 branch
+
+[`feat/v0.2.0-foundation`](https://github.com/kauand3v/tenentis-os/tree/feat/v0.2.0-foundation) is open for reading. Its CI
+passes, and its package version is still 0.1.0. Two points matter to anyone evaluating it:
+
+- **Rate limits count per server process.** With several servers, each one counts separately, so the
+  effective limit grows with the number of servers.
+- **Five high-severity findings are accepted, not resolved by review.** The migration guard reported them on migration
+  `0005`. The author accepted them with written reasons. Nobody else has reviewed them yet.
+
+See its [release readiness report](https://github.com/kauand3v/tenentis-os/blob/feat/v0.2.0-foundation/docs/v020/RELEASE_READINESS.md).
+
+## Security reporting
+
+Do not describe a vulnerability in a public issue. GitHub's private reporting form is **not enabled** on this
+repository yet. Until it is, open an [issue](https://github.com/kauand3v/tenentis-os/issues) that only asks the
+maintainer, [@kauand3v](https://github.com/kauand3v), for a private contact, without any technical detail.
+
+In the private report, include the commit, the steps to reproduce and the impact you expect. Use synthetic data only, and leave out
+credentials, tokens and customer data. There is no bug bounty and no guaranteed response time.
 
 ## Contributing
 
-**External contributions are not accepted at this time.** Tenentis OS is
-proprietary, and pull requests from outside will not be reviewed or merged until
-a contribution and intellectual-property policy is published. Issues for bugs
-and questions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-The maintainer and authorized collaborators follow [AGENTS.md](AGENTS.md):
-small single-purpose changes with tests, Conventional Commits, and `pnpm test`
-green. Any change to SQL, roles, policies, the tenant transaction,
-authorization, the HTTP boundary or a module table needs a test for the new
-behavior.
+**External code contributions are not accepted at this time**, because no contribution and intellectual property policy
+has been published. [Issues](https://github.com/kauand3v/tenentis-os/issues) with bug reports and questions are
+welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 
-**Proprietary. Copyright (c) 2026 Kauan Oliveira. All rights reserved.** The
-repository may be publicly visible, but no right to use, copy, modify,
-distribute or host the code is granted without a written agreement with the
-copyright holder. See [LICENSE](LICENSE). Third-party dependencies keep their
-own licenses.
+**Proprietary. Copyright (c) 2026 Kauan Oliveira. All rights reserved.**
 
-Commercial use, starting with B2B pilots, happens under a customer agreement
-that defines ownership of delivered code and the customer's rights to Tenentis
-components. Those terms are pending legal review. The licensing model will be
-revisited after 2 to 3 paid pilots; see [docs/licensing.md](docs/licensing.md).
+Public visibility is for evaluation only. It gives no right to use, copy, modify, distribute or host the code
+without a written agreement. See [`LICENSE`](LICENSE) and [licensing](docs/licensing.md). Third-party
+packages keep their own licenses.
 
-## Author
+For licensing or a pilot, contact [@kauand3v](https://github.com/kauand3v).
 
-Kauan Oliveira ([@kauand3v](https://github.com/kauand3v))
+## Project links
+
+| If you want to | Read |
+|---|---|
+| Evaluate the security design | [Privilege model](docs/architecture/security.md), [threat model](docs/architecture/threat-model.md), [test matrix](docs/isolation-test-matrix.md) |
+| Judge how ready it is | [Production readiness](docs/production-readiness.md), [assurance priorities](docs/assurance-roadmap.md) |
+| Run it | [Quickstart](docs/quickstart.md), [configuration](docs/configuration.md), [troubleshooting](docs/troubleshooting.md) |
+| Connect an identity provider | [Authentication](docs/authentication.md) |
+| Build on it | [`AGENTS.md`](AGENTS.md), [modules](docs/architecture/modules.md), [API reference](docs/api.md) |
+| Operate it | [Deployment guidance](docs/deployment.md), [backup and recovery](docs/backup-and-recovery.md), [PgBouncer](docs/pgbouncer.md) |
+| Understand past decisions | [Decision records](docs/adr/) |
